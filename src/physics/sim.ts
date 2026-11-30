@@ -35,7 +35,6 @@ import {
   dot,
   len,
   normalize,
-  quatConj,
   quatFromAxisAngle,
   quatIntegrate,
   quatRotate,

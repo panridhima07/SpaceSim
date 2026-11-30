@@ -36,10 +36,10 @@ describe('snapshotAt', () => {
     expect(Math.abs(qNorm - 1)).toBeLessThan(1e-9);
   });
 
-  it('captures max-Q around 57.3 s', () => {
-    const snap = snapshotAt(record, 57.3);
-    expect(snap.q).toBeGreaterThanOrEqual(38_000);
-    expect(snap.q).toBeLessThanOrEqual(45_000);
+  it('captures max-Q around 58.6 s', () => {
+    const snap = snapshotAt(record, 58.6);
+    expect(snap.q).toBeGreaterThanOrEqual(40_000);
+    expect(snap.q).toBeLessThanOrEqual(48_000);
   });
 
   it('reports upper-stage closed-loop flight and upcoming C25 cutoff at 400 s', () => {
@@ -102,7 +102,7 @@ describe('iipTrack', () => {
 });
 
 describe('coastPath', () => {
-  it('re-enters from T+600 s with apogee between 270 and 320 km', () => {
+  it('re-enters from T+600 s with apogee between 225 and 275 km', () => {
     const snap = snapshotAt(record, 600);
     const path = coastPath(record, 600, 3000);
     expect(path.length).toBeGreaterThan(2);
@@ -117,8 +117,8 @@ describe('coastPath', () => {
     expect(last.t - 600).toBeLessThan(3000);
 
     const peakAlt = Math.max(...path.map((p) => p.altitude));
-    expect(peakAlt).toBeGreaterThanOrEqual(270e3);
-    expect(peakAlt).toBeLessThanOrEqual(320e3);
+    expect(peakAlt).toBeGreaterThanOrEqual(225e3);
+    expect(peakAlt).toBeLessThanOrEqual(275e3);
   });
 
   it('stays above 160 km when coasting from the end of the nominal flight', () => {

@@ -970,9 +970,17 @@ export function createJourney(sites: JourneySite[]): Journey {
     view.dFinal = 1 / Math.sin(Math.atan((rpx / (h / 2)) * Math.tan(20 * DEG)));
   }
 
+  // Phones and small tablets (coarse pointer or narrow screen) draw at no more than 1.5x: the
+  // full-screen scene is fill-rate bound there and 2-3x DPR costs more than it shows.
+  function pixelRatio(w: number): number {
+    const coarse = window.matchMedia?.('(pointer: coarse)').matches ?? false;
+    const cap = coarse || w <= 820 ? 1.5 : 2;
+    return Math.min(window.devicePixelRatio || 1, cap);
+  }
+
   function layout(): void {
     const w = Math.max(1, window.innerWidth), h = Math.max(1, window.innerHeight);
-    const px = Math.min(window.devicePixelRatio || 1, 2);
+    const px = pixelRatio(w);
     uPx.value = px;
     renderer.setPixelRatio(px);
     renderer.setSize(w, h, false);
@@ -983,6 +991,22 @@ export function createJourney(sites: JourneySite[]): Journey {
   }
   layout();
   window.addEventListener('resize', layout);
+
+  // GPU context loss (common on mobile when the app is backgrounded): keep the canvas so the
+  // browser can restore it, skip drawing while lost, and redraw at once when it comes back.
+  let contextLost = false;
+  const onContextLost = (e: Event): void => {
+    e.preventDefault();
+    contextLost = true;
+  };
+  const onContextRestored = (): void => {
+    contextLost = false;
+    if (disposed) return;
+    layout();
+    lastRenderMs = 0; // next frame draws even when throttled to 30 fps
+  };
+  canvas.addEventListener('webglcontextlost', onContextLost, false);
+  canvas.addEventListener('webglcontextrestored', onContextRestored, false);
 
   // Earth orientation and focus state.
   const focus: FocusState = { amt: sites.map(() => 0) };
@@ -1029,7 +1053,7 @@ export function createJourney(sites: JourneySite[]): Journey {
     flight.update(p, flyOp);
 
     // Sign-in form up (p > 0.95): the scene is static, so draw at about 30 fps. onFrame still runs every frame.
-    const draw = p <= 0.95 || now - lastRenderMs >= 33;
+    const draw = !contextLost && (p <= 0.95 || now - lastRenderMs >= 33);
     if (draw) {
       lastRenderMs = now;
       renderer.clear();
@@ -1076,6 +1100,8 @@ export function createJourney(sites: JourneySite[]): Journey {
       window.clearTimeout(idleTimer);
       if (idle && idleId) (window as Window & { cancelIdleCallback?: (id: number) => void }).cancelIdleCallback?.(idleId);
       window.removeEventListener('resize', layout);
+      canvas.removeEventListener('webglcontextlost', onContextLost, false);
+      canvas.removeEventListener('webglcontextrestored', onContextRestored, false);
       bin.clear();
       renderer.dispose();
       renderer.forceContextLoss();

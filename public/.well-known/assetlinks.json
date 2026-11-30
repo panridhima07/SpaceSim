@@ -1,0 +1,10 @@
+[
+  {
+    "relation": ["delegate_permission/common.handle_all_urls"],
+    "target": {
+      "namespace": "android_app",
+      "package_name": "com.astra.spaceflightbuilder",
+      "sha256_cert_fingerprints": ["TODO-UPLOAD-AND-PLAY-SIGNING-SHA256"]
+    }
+  }
+]

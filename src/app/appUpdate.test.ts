@@ -1,5 +1,7 @@
-import { describe, expect, it } from 'vitest';
+// @vitest-environment jsdom
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import {
+  checkForAppUpdate,
   DEFAULT_DOWNLOAD_PREFIX,
   isApkUrl,
   isNewer,
@@ -8,6 +10,39 @@ import {
   updateFromRelease,
 } from './appUpdate';
 import { shareBaseUrl, PUBLIC_SITE_URL } from './native';
+
+const native = vi.hoisted(() => ({
+  http: { get: vi.fn() },
+  capacitor: { isNativePlatform: vi.fn(), getPlatform: vi.fn() },
+  nativeInfo: vi.fn(),
+}));
+
+vi.mock('@capacitor/core', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  Capacitor: native.capacitor,
+  CapacitorHttp: native.http,
+}));
+
+vi.mock('./apkUpdater', async (importOriginal) => ({
+  ...(await importOriginal<object>()),
+  nativeInfo: native.nativeInfo,
+}));
+
+/** Node 26 exposes a broken global localStorage that shadows jsdom's, so install an in-memory one. */
+const memory = new Map<string, string>();
+const memoryStorage = {
+  getItem: (k: string) => memory.get(k) ?? null,
+  setItem: (k: string, v: string) => void memory.set(k, String(v)),
+  removeItem: (k: string) => void memory.delete(k),
+  clear: () => memory.clear(),
+  key: (i: number) => Array.from(memory.keys())[i] ?? null,
+  get length() {
+    return memory.size;
+  },
+};
+for (const target of [globalThis, window]) {
+  Object.defineProperty(target, 'localStorage', { value: memoryStorage, configurable: true, writable: true });
+}
 
 describe('parseVersion', () => {
   it('reads tags and plain versions', () => {
@@ -138,6 +173,58 @@ describe('isApkUrl', () => {
 describe('DEFAULT_DOWNLOAD_PREFIX', () => {
   it('is the project releases folder on GitHub', () => {
     expect(DEFAULT_DOWNLOAD_PREFIX).toBe('https://github.com/panridhima07/SpaceSim/releases/');
+  });
+});
+
+describe('checkForAppUpdate', () => {
+  const apk = 'https://github.com/panridhima07/SpaceSim/releases/download/v1.1.0/astra-1.1.0.apk';
+  const T0 = Date.UTC(2026, 10, 29, 12, 0, 0);
+  const MIN = 60 * 1000;
+
+  beforeEach(() => {
+    memory.clear();
+    document.body.replaceChildren();
+    native.http.get.mockReset();
+    native.capacitor.isNativePlatform.mockReturnValue(true);
+    native.capacitor.getPlatform.mockReturnValue('android');
+    native.nativeInfo.mockResolvedValue({ play: false, versionName: '1.0.0' });
+    vi.useFakeTimers();
+    vi.setSystemTime(T0);
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  it('after a 403, makes no request 10 minutes later and asks again 61 minutes later', async () => {
+    native.http.get.mockResolvedValue({ status: 403, data: '' });
+    await checkForAppUpdate();
+    expect(native.http.get).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(T0 + 10 * MIN);
+    await checkForAppUpdate();
+    expect(native.http.get).toHaveBeenCalledTimes(1);
+
+    vi.setSystemTime(T0 + 61 * MIN);
+    await checkForAppUpdate();
+    expect(native.http.get).toHaveBeenCalledTimes(2);
+  });
+
+  it('after a 403, still shows a remembered newer version', async () => {
+    memory.set('astra-update-found', JSON.stringify({ version: '1.1.0', url: apk }));
+    native.http.get.mockResolvedValue({ status: 403, data: '' });
+    await checkForAppUpdate();
+    expect(document.querySelector('.astra-update')).not.toBeNull();
+    expect(document.querySelector('.astra-update-text')?.textContent).toBe('Version 1.1.0 is available');
+  });
+
+  it('records nothing when the request throws, so the next start asks again', async () => {
+    native.http.get.mockRejectedValueOnce(new Error('offline'));
+    await checkForAppUpdate();
+    expect(memory.has('astra-update-last-check')).toBe(false);
+
+    native.http.get.mockResolvedValueOnce({ status: 403, data: '' });
+    await checkForAppUpdate();
+    expect(native.http.get).toHaveBeenCalledTimes(2);
   });
 });
 

@@ -120,7 +120,7 @@ export function mountHero(container: HTMLElement, opts: HeroOptions): Hero | nul
     const overlay = make('div', 'astra-hero');
     const content = make('div', 'astra-hero-content');
 
-    const kicker = make('p', 'astra-hero-kicker', 'ASTRA 2026 · VIT BHOPAL');
+    const kicker = make('p', 'astra-hero-kicker', 'Build it. Fly it. Find the flaw.');
 
     const heading = make('h1', 'astra-hero-title');
     heading.append('ASTRA ', make('span', undefined, 'SPACEFLIGHT'));

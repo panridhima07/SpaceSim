@@ -47,6 +47,25 @@ export async function saveBlob(blob: Blob, filename: string): Promise<'saved' | 
     downloadInBrowser(blob, filename);
     return 'downloaded';
   }
+  if (Capacitor.getPlatform() === 'ios') {
+    // iOS has no FileSaver plugin: write to the cache and open the share sheet.
+    const [{ Filesystem, Directory }, { Share }] = await Promise.all([
+      import('@capacitor/filesystem'),
+      import('@capacitor/share'),
+    ]);
+    const written = await Filesystem.writeFile({
+      path: filename,
+      data: await blobToBase64(blob),
+      directory: Directory.Cache,
+    });
+    try {
+      await Share.share({ files: [written.uri] });
+    } catch (err) {
+      if (/cancel/i.test(err instanceof Error ? err.message : String(err))) return 'cancelled';
+      throw err;
+    }
+    return 'saved';
+  }
   const result = await FileSaver.save({
     name: filename,
     mime: mimeForFilename(filename),

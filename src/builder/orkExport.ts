@@ -14,6 +14,7 @@ import type {
   SideBody,
   Transition,
 } from '../types';
+import { clusterOffsets } from '../ork/parser';
 import { fromRocketModel, isExternal, isInternal, type ChildNode, type Design, type StackNode } from './design';
 
 const RAD2DEG = 180 / Math.PI;
@@ -30,6 +31,30 @@ function esc(s: string): string {
 
 function fmt(n: number): string {
   return Number.isFinite(n) ? Number(n.toPrecision(7)).toString() : '0';
+}
+
+/** OpenRocket's preset type enum; anything else is not written. */
+const VALID_PRESET_TYPES = new Set([
+  'BODY_TUBE', 'BULK_HEAD', 'CENTERING_RING', 'ENGINE_BLOCK', 'LAUNCH_LUG', 'NOSE_CONE', 'PARACHUTE',
+  'STREAMER', 'TRANSITION', 'TUBE_COUPLER', 'RAIL_BUTTON',
+]);
+
+/** Kind-derived types, only where the kind maps to one preset type. `mass` and unknown kinds are absent. */
+const PRESET_TYPES: Record<string, string> = {
+  nosecone: 'NOSE_CONE', bodytube: 'BODY_TUBE', transition: 'TRANSITION', parachute: 'PARACHUTE',
+  tubecoupler: 'TUBE_COUPLER', centeringring: 'CENTERING_RING', bulkhead: 'BULK_HEAD',
+  engineblock: 'ENGINE_BLOCK', launchlug: 'LAUNCH_LUG', railbutton: 'RAIL_BUTTON',
+};
+
+/** <preset> naming the catalogue part, placed right after <name>. No digest: an edited part is "not verified". */
+function presetXml(c: { catalog?: { manufacturer: string; partNo: string; type?: string } }, fallbackType: string): string {
+  if (!c.catalog) return '';
+  const stored = (c.catalog.type ?? '').trim().toUpperCase();
+  const type = VALID_PRESET_TYPES.has(stored)
+    ? stored
+    : Object.prototype.hasOwnProperty.call(PRESET_TYPES, fallbackType) ? PRESET_TYPES[fallbackType] : '';
+  if (!type) return '';
+  return `<preset type="${esc(type)}" manufacturer="${esc(c.catalog.manufacturer)}" partno="${esc(c.catalog.partNo)}"/>`;
 }
 
 function materialTag(density: number): string {
@@ -74,8 +99,104 @@ function fittingXml(r: Ring): string {
   return parts.join('');
 }
 
+/** True when every point of `a` has its own partner in `b` within `tol` metres. */
+function samePoints(a: [number, number][], b: [number, number][], tol: number): boolean {
+  if (a.length !== b.length) return false;
+  const used = new Array<boolean>(b.length).fill(false);
+  for (const [x, z] of a) {
+    let hit = -1;
+    for (let j = 0; j < b.length; j++) {
+      if (!used[j] && Math.hypot(b[j][0] - x, b[j][1] - z) <= tol) {
+        hit = j;
+        break;
+      }
+    }
+    if (hit < 0) return false;
+    used[hit] = true;
+  }
+  return true;
+}
+
+/**
+ * Recognise the tube centres as one of the importer's layouts (see clusterOffsets in src/ork/parser.ts).
+ * Order: row (n = 2 is "double"), grid, ring, star. Each guess is checked by regenerating the centres with
+ * clusterOffsets and matching them to 1e-4 of a pitch, at rotation 0 first, then at the rotation that
+ * carries a generated centre onto the farthest real one. Returns undefined when nothing matches.
+ */
+function classifyCluster(pts: [number, number][]): { config: string; pitch: number; rotation: number } | undefined {
+  const n = pts.length;
+  const radii = pts.map(([x, z]) => Math.hypot(x, z));
+  const far = radii.reduce((bi, r, i) => (r > radii[bi] ? i : bi), 0);
+  const rMax = radii[far];
+  if (!(rMax > 1e-9)) return undefined;
+  const farAngle = Math.atan2(pts[far][1], pts[far][0]);
+
+  const attempt = (config: string, pitch: number): { config: string; pitch: number; rotation: number } | undefined => {
+    if (!(pitch > 0) || !Number.isFinite(pitch)) return undefined;
+    const tol = 1e-4 * pitch;
+    const unit = clusterOffsets(config, 1, 0);
+    if (!unit) return undefined;
+    const rotations = [0];
+    for (const [ux, uz] of unit) {
+      if (Math.abs(Math.hypot(ux, uz) * pitch - rMax) <= tol) rotations.push(farAngle - Math.atan2(uz, ux));
+    }
+    for (const rot of rotations) {
+      const gen = clusterOffsets(config, pitch, rot);
+      if (gen && samePoints(pts, gen, tol)) {
+        return { config, pitch, rotation: Math.abs(rot) < 1e-9 ? 0 : rot };
+      }
+    }
+    return undefined;
+  };
+
+  // Row: collinear through the origin and evenly spaced.
+  const dx = Math.cos(farAngle);
+  const dz = Math.sin(farAngle);
+  if (pts.every(([x, z]) => Math.abs(x * dz - z * dx) <= 1e-6 * rMax + 1e-12)) {
+    const t = pts.map(([x, z]) => x * dx + z * dz).sort((a, b) => a - b);
+    const step = (t[n - 1] - t[0]) / (n - 1);
+    if (step > 0 && t.every((v, i) => Math.abs(v - (t[0] + i * step)) <= 1e-4 * step)) {
+      const hit = attempt(n === 2 ? 'double' : `${n}-row`, step);
+      if (hit) return hit;
+    }
+  }
+
+  // Grid: side x side lattice; the farthest tube is a corner, (side - 1) / sqrt(2) pitches out.
+  const side = Math.round(Math.sqrt(n));
+  if (n >= 4 && side * side === n) {
+    const hit = attempt(`${n}-grid`, (rMax * Math.SQRT2) / (side - 1));
+    if (hit) return hit;
+  }
+
+  // Ring: no centre tube, all at one radius.
+  const hasCenter = radii.some((r) => r < 1e-6);
+  if (!hasCenter && n >= 3 && radii.every((r) => Math.abs(r - rMax) <= 1e-4 * rMax)) {
+    const hit = attempt(`${n}-ring`, 2 * rMax * Math.sin(Math.PI / n));
+    if (hit) return hit;
+  }
+
+  // Star: one centre tube, the other n - 1 at one radius.
+  if (hasCenter && n >= 3) {
+    const outer = radii.filter((r) => r >= 1e-6);
+    if (outer.length === n - 1 && outer.every((r) => Math.abs(r - rMax) <= 1e-4 * rMax)) {
+      const hit = attempt(`${n}-star`, rMax / Math.max(1, 0.5 / Math.sin(Math.PI / (n - 1))));
+      if (hit) return hit;
+    }
+  }
+  return undefined;
+}
+
 function clusterXml(it: InnerTube): string {
   if (!it.cluster || it.cluster.length < 2) return '';
+  const found = classifyCluster(it.cluster);
+  if (found) {
+    const scale = it.outerRadius > 0 ? found.pitch / (2 * it.outerRadius) : 1;
+    return (
+      `<clusterconfiguration>${found.config}</clusterconfiguration>` +
+      `<clusterscale>${fmt(scale)}</clusterscale>` +
+      `<clusterrotation>${fmt(found.rotation * RAD2DEG)}</clusterrotation>`
+    );
+  }
   const n = it.cluster.length;
   const hasCenter = it.cluster.some(([x, z]) => Math.hypot(x, z) < 1e-6);
   const config = n === 2 ? 'double' : hasCenter ? `${n}-star` : `${n}-ring`;
@@ -88,9 +209,13 @@ function clusterXml(it: InnerTube): string {
       break;
     }
   }
+  // Inverse of clusterOffsets() in src/ork/parser.ts: a pair sits half a pitch out, a ring of n
+  // sits 0.5 / sin(pi / n) pitches out, and a star's outer ring sits max(1, ring radius of n - 1).
   let pitch = dist * 2;
   if (!hasCenter && n >= 3) {
     pitch = dist * 2 * Math.sin(Math.PI / n);
+  } else if (hasCenter && n >= 3) {
+    pitch = dist / Math.max(1, 0.5 / Math.sin(Math.PI / (n - 1)));
   }
   const scale = it.outerRadius > 0 ? pitch / (2 * it.outerRadius) : 1;
   return (
@@ -205,6 +330,7 @@ function childXml(ch: ChildNode): string {
       return (
         `<parachute>` +
         `<name>${esc(p.name)}</name>` +
+        presetXml(p, 'parachute') +
         pos +
         `<packedlength>${fmt(p.length)}</packedlength>` +
         `<diameter>${fmt(p.diameter)}</diameter>` +
@@ -224,6 +350,7 @@ function childXml(ch: ChildNode): string {
       return (
         `<masscomponent>` +
         `<name>${esc(m.name)}</name>` +
+        presetXml(m, 'mass') +
         pos +
         `<packedlength>${fmt(m.length)}</packedlength>` +
         `<mass>${fmt(m.mass)}</mass>` +
@@ -239,6 +366,7 @@ function childXml(ch: ChildNode): string {
         return (
           `<railbutton>` +
           `<name>${esc(r.name)}</name>` +
+          presetXml(r, 'railbutton') +
           pos +
           `<outerdiameter>${fmt(r.outerRadius * 2)}</outerdiameter>` +
           `<innerdiameter>${fmt(r.innerRadius * 2)}</innerdiameter>` +
@@ -255,6 +383,7 @@ function childXml(ch: ChildNode): string {
         return (
           `<launchlug>` +
           `<name>${esc(r.name)}</name>` +
+          presetXml(r, 'launchlug') +
           pos +
           `<radius>${fmt(r.outerRadius)}</radius>` +
           `<thickness>${fmt(thick)}</thickness>` +
@@ -270,6 +399,7 @@ function childXml(ch: ChildNode): string {
         return (
           `<${r.ringType}>` +
           `<name>${esc(r.name)}</name>` +
+          presetXml(r, r.ringType) +
           pos +
           `<outerradius>${fmt(r.outerRadius)}</outerradius>` +
           `<innerradius>${fmt(r.innerRadius)}</innerradius>` +
@@ -284,6 +414,7 @@ function childXml(ch: ChildNode): string {
         return (
           `<bulkhead>` +
           `<name>${esc(r.name)}</name>` +
+          presetXml(r, 'bulkhead') +
           pos +
           `<outerradius>${fmt(r.outerRadius)}</outerradius>` +
           `<length>${fmt(r.length)}</length>` +
@@ -296,6 +427,7 @@ function childXml(ch: ChildNode): string {
       return (
         `<centeringring>` +
         `<name>${esc(r.name)}</name>` +
+        presetXml(r, 'centeringring') +
         pos +
         `<outerradius>${fmt(r.outerRadius)}</outerradius>` +
         `<innerradius>${fmt(r.innerRadius)}</innerradius>` +
@@ -384,6 +516,7 @@ function stackNodeXml(node: StackNode, extraXml = ''): string {
       return (
         `<nosecone>` +
         `<name>${esc(n.name)}</name>` +
+        presetXml(n, 'nosecone') +
         `<shape>${n.shape}</shape>` +
         `<shapeparameter>${fmt(n.shapeParam)}</shapeparameter>` +
         `<length>${fmt(n.length)}</length>` +
@@ -402,6 +535,7 @@ function stackNodeXml(node: StackNode, extraXml = ''): string {
       return (
         `<bodytube>` +
         `<name>${esc(b.name)}</name>` +
+        presetXml(b, 'bodytube') +
         `<length>${fmt(b.length)}</length>` +
         `<radius>${fmt(b.outerRadius)}</radius>` +
         `<thickness>${fmt(b.thickness)}</thickness>` +
@@ -423,6 +557,7 @@ function stackNodeXml(node: StackNode, extraXml = ''): string {
       return (
         `<transition>` +
         `<name>${esc(t.name)}</name>` +
+        presetXml(t, 'transition') +
         `<shape>${shape}</shape>` +
         curveXml +
         `<length>${fmt(t.length)}</length>` +
@@ -565,7 +700,7 @@ export function exportOrkXml(input: Design | RocketModel): string {
 
   return (
     `<?xml version="1.0" encoding="UTF-8"?>\n` +
-    `<openrocket version="1.9" creator="Space Flight Builder">\n` +
+    `<openrocket version="1.9" creator="ASTRA Spaceflight">\n` +
     `  <rocket>\n` +
     `    <name>${esc(rocketName)}</name>\n` +
     motorConfigXml +

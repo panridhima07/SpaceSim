@@ -8,7 +8,6 @@
 import { cachedDeps } from '../physics/cache';
 import * as THREE from 'three';
 import {
-  G0,
   MU_EARTH,
   R_EARTH,
   type Flaw,
@@ -48,6 +47,7 @@ import { buildForceArrows } from '../render/arrows';
 import {
   applyFlatStyle,
   buildExhaust,
+  buildLandingPuff,
   buildParachute,
   buildSky,
   buildSmokeTrail,
@@ -55,6 +55,8 @@ import {
   smokeForThrust,
 } from '../render/effects';
 import { buildSolarSystem } from '../world/solarSystem';
+import { showFatal } from './fatal';
+import { exhaustCuesAt, touchdownCueAt, touchdownEvent } from './flightCues';
 import { buildLaunchSite } from '../world/launchSite';
 import { SimClock } from '../world/clock';
 import { createUI } from './ui';
@@ -75,6 +77,7 @@ import {
   type Design,
   type ExternalComponent,
 } from '../builder/design';
+import { designStanding, standingSentence } from '../builder/standardize';
 import {
   canRedo,
   canUndo,
@@ -97,7 +100,7 @@ import { MAX_FILE_BYTES } from '../io/limits';
 import { exportDesign, type ExportFormat } from '../io/exporter';
 import { buildShareUrl, decodeDesignFromHash, SHARE_HASH_KEY } from '../io/shareLink';
 import { saveBlob } from './saveFile';
-import { shareBaseUrl } from './native';
+import { setBackFallback, shareBaseUrl } from './native';
 import {
   evaluateChallenges,
   loadCompletedChallenges,
@@ -126,7 +129,6 @@ const TWR_TARGET = 5; // thrust-to-weight wanted over the first half second
 const RAIL_EXIT_TARGET = 15; // m/s, slowest safe speed off the rail
 const SEVERITY_RANK: Record<Flaw['severity'], number> = { critical: 0, warning: 1, info: 2 };
 const SMOKE_ALT_LIMIT = 30_000; // m, no exhaust puffs above this
-const TRAIL_INTERVAL_S = 0.05; // 20 Hz of sim time
 const WARP_CAP_ATMOSPHERE = 10;
 const WARP_CAP_ALTITUDE = 100_000; // m
 // One sim step covers at most 2000 s of coasting (20000 substeps of 0.1 s): above this warp a
@@ -172,6 +174,46 @@ renderer.setPixelRatio(targetPixelRatio());
 renderer.setSize(window.innerWidth, window.innerHeight);
 app.appendChild(renderer.domElement);
 
+// WebGL context loss (GPU reset, backgrounded phone): show a notice, resume on restore, and fall
+// back to the fatal screen (with its Reload button) if the context does not come back.
+{
+  let lostOverlay: HTMLDivElement | null = null;
+  let lostTimer: number | undefined;
+  renderer.domElement.addEventListener('webglcontextlost', (e) => {
+    e.preventDefault();
+    if (!lostOverlay) {
+      lostOverlay = document.createElement('div');
+      lostOverlay.setAttribute('role', 'status');
+      lostOverlay.textContent = 'Restoring graphics…';
+      Object.assign(lostOverlay.style, {
+        position: 'fixed',
+        left: '50%',
+        top: '50%',
+        transform: 'translate(-50%, -50%)',
+        zIndex: '9000',
+        padding: '12px 20px',
+        borderRadius: '8px',
+        background: 'rgba(16, 28, 48, 0.92)',
+        color: '#ededee',
+        font: '14px system-ui, sans-serif',
+      });
+      document.body.appendChild(lostOverlay);
+    }
+    window.clearTimeout(lostTimer);
+    lostTimer = window.setTimeout(() => {
+      lostOverlay?.remove();
+      lostOverlay = null;
+      showFatal(new Error('Graphics context was lost and could not be restored.'));
+    }, 5000);
+  });
+  renderer.domElement.addEventListener('webglcontextrestored', () => {
+    window.clearTimeout(lostTimer);
+    lostOverlay?.remove();
+    lostOverlay = null;
+    requestRender();
+  });
+}
+
 const scene = new THREE.Scene();
 scene.background = new THREE.Color(0x000000);
 const camera = new THREE.PerspectiveCamera(50, window.innerWidth / window.innerHeight, 0.01, 1e13);
@@ -182,9 +224,12 @@ const sky = buildSky();
 const smoke = buildSmokeTrail();
 const trail = buildTrajectoryLine();
 const arrows = buildForceArrows();
+const landingDust = buildLandingPuff();
+/** Seconds of real time since a live (not replayed) touchdown; null until the flight lands. */
+let dustLiveT: number | null = null;
 const cameraRig: CameraRig = createCameraRig(camera, renderer.domElement);
 
-scene.add(solar.group, site.group, sky.mesh, smoke.object, trail.line, arrows.group);
+scene.add(solar.group, site.group, sky.mesh, smoke.object, trail.line, arrows.group, landingDust.group);
 
 // C toggles the constellation lines (visible once the stars are, i.e. from the map view or space).
 let constellationsOn = false;
@@ -221,7 +266,6 @@ let flightDuration = 0;
 let finishHandled = false;
 let lastEventCount = -1;
 let emitAcc = 0;
-let trailAcc = 0;
 let padLift = 0; // m the pad sits below the rocket CG at t = 0
 let activeConfig: SimConfig;
 
@@ -482,13 +526,15 @@ function preflightFlaws(
   const rail = lift.railExitSpeed > 0 ? `about ${lift.railExitSpeed.toFixed(1)} m/s off the rail` : 'never reaching the end of the rail';
   if (lift.twr < TWR_TARGET || lift.railExitSpeed < RAIL_EXIT_TARGET) {
     const grounded = lift.railExitSpeed <= 0;
+    // Enough thrust but a short rail: say so, instead of blaming a thrust-to-weight that is fine.
+    const slowOnly = !grounded && lift.twr >= TWR_TARGET;
     out.push({
       flaw: {
         id: 'static-twr',
         severity: grounded ? 'critical' : 'warning',
-        title: grounded ? 'Too heavy to leave the rail' : 'Low thrust-to-weight',
+        title: grounded ? 'Too heavy to leave the rail' : slowOnly ? 'Slow off the rail' : 'Low thrust-to-weight',
         detail: `The first half second gives ${figures}, ${rail}. Aim for ${TWR_TARGET} to 1 and at least ${RAIL_EXIT_TARGET} m/s.`,
-        fix: 'Use a motor with more early thrust, reduce mass, or lengthen the rail.',
+        fix: slowOnly ? 'Use a longer rail, or a motor with more early thrust.' : 'Use a motor with more early thrust, reduce mass, or lengthen the rail.',
         value: lift.twr,
         limit: TWR_TARGET,
         unit: 'ratio',
@@ -733,7 +779,8 @@ async function importFile(file: File): Promise<void> {
     const model = result.model ?? toRocketModel(design);
     loadImportedDesign(design, model, result.motors);
     logUsage('import');
-    ui.toast(`Loaded "${result.name}" (${FORMAT_LABELS[result.format] ?? result.format})`);
+    const standing = standingSentence(designStanding(design));
+    ui.toast(`Loaded "${result.name}" (${FORMAT_LABELS[result.format] ?? result.format})${standing ? `. ${standing}` : ''}`);
     toastWarnings(result.warnings);
     // Files from other programs can be drawn wrong; our own JSON is already the user's design.
     if (result.format === 'ork' || result.format === 'rocksim') {
@@ -777,13 +824,14 @@ function resetSim(): void {
   replayT = null;
   lastEventCount = -1;
   emitAcc = 0;
-  trailAcc = 0;
 
   sim = rocket ? createSim(rocket, motor, activeConfig, PHYSICS_DEPS) : null;
 
   smoke.clear();
   trail.clear();
   removeChute();
+  dustLiveT = null;
+  landingDust.update(NaN);
   site.setRail(activeConfig.railLength, activeConfig.railAngle, activeConfig.railAzimuth);
   ui.setEvents([]);
   ui.setFlaws(staticFlaws.map((s) => s.flaw));
@@ -1005,7 +1053,39 @@ function placeRocket(state: SimState | null, origin: Vec3, now: number): void {
   const offset = new THREE.Vector3(0, state.cgX, 0).applyQuaternion(q);
   rocketRoot.position.copy(cg).add(offset);
   markers?.update(state.cgX, state.cpX);
-  exhaust?.update(state.thrust, motorPeak, rocket.maxRadius, now / 1000);
+  // Ignition, burnout and ejection cues come from the flight's events at the playback time, so
+  // tracking smoke and the ejection puff follow replay and scrubbing.
+  const cues = sim ? exhaustCuesAt(sim.events, state.t, rocket.length) : undefined;
+  exhaust?.update(state.thrust, motorPeak, rocket.maxRadius, now / 1000, cues);
+}
+
+/** Dust ring at touchdown (soft or crash as the flight ended); hidden before it and on restart. */
+function updateLandingDust(state: SimState | null, origin: Vec3, realDt: number): void {
+  const td = sim ? touchdownEvent(sim.events) : null;
+  if (!sim || !rocket || !state || !td || !launched) {
+    dustLiveT = null;
+    landingDust.update(NaN);
+    return;
+  }
+  let since: number | null = null;
+  if (replayT !== null) {
+    dustLiveT = null;
+    since = touchdownCueAt(sim.events, replayT)?.sinceTouchdown ?? null;
+  } else if (state.phase === 'landed' || state.phase === 'crashed') {
+    dustLiveT = dustLiveT === null ? 0 : dustLiveT + realDt;
+    since = dustLiveT;
+  } else {
+    dustLiveT = null;
+  }
+  if (since === null) {
+    landingDust.update(NaN);
+    return;
+  }
+  // At the touchdown point, +Y along the local vertical, on the ground under the rocket's CG.
+  const up = new THREE.Vector3(...state.pos).normalize();
+  landingDust.group.position.copy(toScene(state.pos, origin)).addScaledVector(up, -rocket.maxRadius);
+  landingDust.group.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), up);
+  landingDust.update(since, Math.max(0.05, rocket.maxRadius * 2), td.crash);
 }
 
 function updateSmokeAndTrail(state: SimState | null, origin: Vec3, simDt: number, realDt: number): void {
@@ -1045,7 +1125,8 @@ function updateParachute(state: SimState | null, realDt: number): void {
   if (!chute) {
     const p = firstParachute(rocket);
     if (p) {
-      chute = buildParachute(p.diameter);
+      // A streamer is stored as a parachute of the same drag area; its name is what tells them apart.
+      chute = buildParachute(p.diameter, undefined, { streamer: /streamer/i.test(p.name) });
       scene.add(chute);
     }
   }
@@ -1179,6 +1260,7 @@ function updateWorld(state: SimState | null, origin: Vec3, realDt: number, simDt
   placeRocket(state, origin, now);
   updateSmokeAndTrail(state, origin, simDt, realDt);
   updateParachute(state, realDt);
+  updateLandingDust(state, origin, realDt);
   updateForces(state, origin);
   updateSky(state, origin);
 }
@@ -1395,6 +1477,60 @@ function startManualFlight(): void {
 // ---------- Build mode glue ----------
 
 let appMode: 'flight' | 'builder' | 'mission' = 'flight';
+
+// ---------- Android Back: retrace the screens ----------
+// The app is one page, so the browser history has nothing to go back to. This is the list of
+// screens visited, oldest first; Back walks it. Going to the screen just before the current one
+// (pad to builder and back again) shortens the list instead of growing it.
+type Screen = 'flight' | 'builder' | 'mission';
+const navStack: Screen[] = ['flight'];
+let navGoingBack = false;
+function navVisit(screen: Screen): void {
+  if (navGoingBack || navStack[navStack.length - 1] === screen) return;
+  if (navStack[navStack.length - 2] === screen) navStack.pop();
+  else navStack.push(screen);
+  if (navStack.length > 8) navStack.shift();
+}
+
+let lastRootBack = -Infinity;
+/** On the first screen: the first press says how to leave, a second within 2.5 s leaves. */
+function backAtRoot(): boolean {
+  const now = Date.now();
+  if (now - lastRootBack < 2500) return false;
+  lastRootBack = now;
+  ui.toast('Press Back again to leave the app');
+  return true;
+}
+
+/** Android Back with nothing open. False lets the system send the app to the background. */
+function goBack(): boolean {
+  if (appMode === 'flight') {
+    if (manualFlight.active) {
+      manualFlight.exit();
+      return true;
+    }
+    if (launched) {
+      resetSim();
+      return true;
+    }
+  }
+  if (navStack.length < 2) return backAtRoot();
+  const target = navStack[navStack.length - 2];
+  navGoingBack = true;
+  try {
+    if (appMode === 'mission') exitMission();
+    if (target === 'builder') enterBuilder();
+    else if (target === 'mission') enterMission();
+    else if (appMode === 'builder') exitBuilderToPad();
+  } finally {
+    navGoingBack = false;
+  }
+  // An empty builder cannot go to the pad: treat it as the first screen.
+  if (appMode !== target) return backAtRoot();
+  navStack.pop();
+  return true;
+}
+setBackFallback(goBack);
 let builderHistory: History<Design> | null = null;
 let builderSelectedId: string | null = null;
 let builderCutaway = false;
@@ -1707,6 +1843,7 @@ const builderUi = createBuilderUI(app, {
   },
   onFrameCamera: () => builderView.frameRocket(),
   onGoToPad: () => exitBuilderToPad(),
+  onBack: () => goBack(),
   onMission: () => enterMission(),
   onSaveDesign: () => {
     const d = currentDesign();
@@ -1732,6 +1869,16 @@ const builderUi = createBuilderUI(app, {
     clearPlacement();
     refreshBuilder(true, true);
     ui.toast(`Loaded "${design.name}"`);
+  },
+  onLoadTemplate: (design) => {
+    // Pushed onto the history (like "Start over"), so Undo brings the old rocket back.
+    importSeq++;
+    importFix.clear();
+    setDesign(design, true);
+    builderSelectedId = null;
+    clearPlacement();
+    refreshBuilder(true, true);
+    ui.toast(`Loaded ${design.name}`);
   },
   onDeleteSavedDesign: (id) => {
     void cloudReady.then((cloud) => removeDesign(cloud, id)).catch((e) => console.warn('Cloud delete skipped:', e));
@@ -1783,6 +1930,23 @@ async function handleCopyShareLink(): Promise<void> {
     // Inside the Android app the page is https://localhost; links must point at the website.
     const baseUrl = shareBaseUrl();
     const url = await buildShareUrl(d, baseUrl);
+    const { Capacitor } = await import('@capacitor/core');
+    if (Capacitor.isNativePlatform()) {
+      try {
+        const { Share } = await import('@capacitor/share');
+        await Share.share({ title: 'My ASTRA rocket', url });
+        return;
+      } catch (e) {
+        if (/cancel/i.test(errorMessage(e))) return;
+      }
+    } else if (typeof navigator.share === 'function') {
+      try {
+        await navigator.share({ title: 'My ASTRA rocket', url });
+        return;
+      } catch (e) {
+        if (e instanceof DOMException && e.name === 'AbortError') return;
+      }
+    }
     if (navigator.clipboard?.writeText) {
       await navigator.clipboard.writeText(url);
     } else {
@@ -1791,9 +1955,14 @@ async function handleCopyShareLink(): Promise<void> {
       ta.style.position = 'fixed';
       ta.style.opacity = '0';
       document.body.append(ta);
-      ta.select();
-      document.execCommand('copy');
-      ta.remove();
+      let copied = false;
+      try {
+        ta.select();
+        copied = document.execCommand('copy');
+      } finally {
+        ta.remove();
+      }
+      if (!copied) throw new Error('copying is not allowed here');
     }
     ui.toast('Copied share link');
   } catch (e) {
@@ -1809,6 +1978,7 @@ function enterBuilder(): void {
   }
   reloadBuilderStorage();
   appMode = 'builder';
+  navVisit('builder');
   requestRender();
   cameraRig.setEnabled(false);
   builderView.setEnabled(true);
@@ -1827,6 +1997,7 @@ function exitBuilderToPad(): void {
   // The builder's rocket is going to the pad: an import still loading must not replace it.
   importSeq++;
   appMode = 'flight';
+  navVisit('flight');
   requestRender();
   clearPlacement();
   builderView.setEnabled(false);
@@ -2282,6 +2453,7 @@ function selectMission(id: string): void {
 
 const missionUi = createMissionUI(app, {
   onExit: () => exitMission(),
+  onBack: () => goBack(),
   onMission: (id) => selectMission(id),
   onFly: (caseId) => {
     void loadMissionCase(caseId);
@@ -2323,6 +2495,7 @@ function enterMission(id?: string): void {
   if (manualFlight.active) manualFlight.exit();
   logUsage('mission');
   appMode = 'mission';
+  navVisit('mission');
   heroActive = false;
   requestRender();
   cameraRig.setEnabled(false);
@@ -2345,6 +2518,7 @@ function exitMission(): void {
   missionUi.setBusy(null);
   dropPilot();
   appMode = 'flight';
+  navVisit('flight');
   requestRender();
   missionView.setEnabled(false);
   missionUi.setVisible(false);

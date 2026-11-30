@@ -1,7 +1,7 @@
 {
   "name": "space-flight-builder",
   "private": true,
-  "version": "1.1.1",
+  "version": "1.1.3",
   "type": "module",
   "astra": {
     "minNativeCode": 10100
@@ -13,7 +13,8 @@
     "typecheck": "tsc --noEmit && tsc -p tsconfig.api.json",
     "deploy": "npm test && npm run build && node scripts/make-app-bundle.mjs && node scripts/build-vercel-output.mjs && vercel deploy --prebuilt --prod --yes",
     "icons": "node scripts/make-icons.mjs",
-    "android:sync": "node scripts/build-parallel.mjs && cap sync android",
+    "ios:sync": "node scripts/build-parallel.mjs && cap sync ios && node scripts/strip-app-pages.mjs ios",
+    "android:sync": "node scripts/build-parallel.mjs && cap sync android && node scripts/strip-app-pages.mjs",
     "android:apk": "npm run android:sync && cd android && .\\gradlew.bat assembleDebug",
     "android:release": "node scripts/android-release.mjs apk",
     "android:bundle": "node scripts/android-release.mjs bundle"
@@ -23,6 +24,9 @@
     "@capacitor/app": "^8.1.2",
     "@capacitor/browser": "^8.0.5",
     "@capacitor/core": "^8.6.2",
+    "@capacitor/filesystem": "^8.1.5",
+    "@capacitor/ios": "^8.6.3",
+    "@capacitor/share": "^8.0.3",
     "@capgo/capacitor-updater": "^8.54.2",
     "@supabase/supabase-js": "^2.119.2",
     "jszip": "^3.10.1",

@@ -6,9 +6,11 @@ import { logUsage } from '../cloud/usage';
 import { checkForWebUpdate, liveUpdateBoot, liveUpdateBroken, liveUpdateReady } from './liveUpdate';
 import { initNativeShell } from './native';
 import { showFatal } from './fatal';
+import { registerSettings } from './settings';
 
 // Android app: system Back button. Started before the sign-in gate so Back works there too.
 void initNativeShell();
+registerSettings();
 
 void (async () => {
   // Android app: switch to a downloaded web update before anything is on screen (the page

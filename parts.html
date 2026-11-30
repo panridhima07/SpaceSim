@@ -26,15 +26,18 @@
       * { box-sizing: border-box; }
       body {
         margin: 0;
-        padding: 20px 24px 40px;
+        padding: calc(20px + env(safe-area-inset-top, 0px)) calc(24px + env(safe-area-inset-right, 0px)) 40px calc(24px + env(safe-area-inset-left, 0px));
         background: #060b14;
         color: var(--sfb-text);
         font: 13px/1.5 "Inter", "Segoe UI", system-ui, -apple-system, Roboto, Helvetica, Arial, sans-serif;
         -webkit-font-smoothing: antialiased;
       }
-      h1 { font-size: 18px; margin: 0 0 4px; letter-spacing: 0.08em; text-wrap: balance; }
+      h1 { font-size: 18px; margin: 0 0 4px; padding-right: 150px; letter-spacing: 0.08em; text-wrap: balance; }
       p.lead { margin: 0 0 18px; color: var(--sfb-muted); max-width: 70ch; }
       table { border-collapse: collapse; width: 100%; max-width: 1100px; }
+      h2 { font-size: 15px; margin: 0 0 6px; letter-spacing: 0.06em; }
+      section { margin: 0 0 32px; }
+      section a.jump { color: var(--sfb-accent); }
       th {
         text-align: left;
         font-weight: 600;
@@ -62,12 +65,56 @@
       .cell .icon { width: 48px; height: 48px; flex: none; color: var(--sfb-text); }
       .cell .icon svg { width: 100%; height: 100%; display: block; }
       .cell .icon.small { width: 24px; height: 24px; }
+      /* Fixed back link to the builder, same flat key as landing.html's "Rocket Builder" link. */
+      a.back {
+        position: fixed;
+        top: calc(12px + env(safe-area-inset-top, 0px));
+        right: calc(14px + env(safe-area-inset-right, 0px));
+        z-index: 10;
+        font-size: 12px;
+        font-weight: 500;
+        letter-spacing: 0.06em;
+        text-transform: uppercase;
+        color: var(--sfb-text);
+        text-decoration: none;
+        min-height: 34px;
+        padding: 8px 12px;
+        white-space: nowrap;
+        display: inline-flex;
+        align-items: center;
+        background: rgba(6, 11, 20, 0.85);
+        border: 1px solid var(--sfb-line);
+        border-radius: 8px;
+        transition: background 150ms ease-out, border-color 150ms ease-out, transform 120ms ease-out;
+      }
+      @media (hover: hover) {
+        a.back:hover { background: rgba(255, 255, 255, 0.08); border-color: rgba(255, 255, 255, 0.16); }
+      }
+      a.back:active { transform: scale(0.97); }
+      a.back:focus-visible { outline: 2px solid var(--sfb-accent); outline-offset: 2px; }
+      footer.legal {
+        margin-top: 28px;
+        padding-bottom: env(safe-area-inset-bottom, 0px);
+        font-size: 11px;
+        color: var(--sfb-muted);
+      }
+      footer.legal a { color: inherit; }
+      @media (max-width: 640px) { a.back .wide { display: none; } }
     </style>
   </head>
   <body>
-    <h1>Part designs: best, OK and bad</h1>
-    <p class="lead">Every part is drawn here at the same dimensions in its three build-quality designs, with the 2D icon at 48 px and 24 px. An imported rocket uses the design its grade selects.</p>
-    <div style="overflow-x:auto"><table id="grid"></table></div>
+    <a class="back" href="./index.html">←&nbsp;<span class="wide">Rocket&nbsp;</span>Builder</a>
+    <h1>Part designs</h1>
+    <section id="catalogue" class="cat" aria-labelledby="catalogue-h">
+      <h2 id="catalogue-h">Parts catalogue</h2>
+      <p class="lead">Every part the builder offers. Plain name first, catalogue label second. Also see the <a class="jump" href="#designs">3D part designs</a> below.</p>
+    </section>
+    <section id="designs" aria-labelledby="designs-h">
+      <h2 id="designs-h">3D part designs</h2>
+      <p class="lead">Every part is drawn here at the same dimensions in its three build-quality designs (best, OK and bad), with the 2D icon at 48 px and 24 px. An imported rocket uses the design its grade selects. <a class="jump" href="#catalogue">Back to the parts catalogue</a>.</p>
+      <div style="overflow-x:auto"><table id="grid"></table></div>
+    </section>
+    <footer class="legal"><a href="privacy.html">Privacy</a> · <a href="terms.html">Terms</a> · <a href="support.html">Support</a></footer>
     <script type="module" src="/src/gallery/main.ts"></script>
   </body>
 </html>

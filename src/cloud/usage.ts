@@ -2,7 +2,8 @@
 // on /admin.html).
 //
 // One row per device, day, platform and event; no IP, email, user id or rocket data. The device
-// is a random id kept in localStorage. Nothing is sent when the browser asks not to be tracked,
+// is a random id kept in localStorage. Nothing is sent before the person has answered the Data &
+// privacy dialog, when they switched counting off there, when the browser asks not to be tracked,
 // on a website served from localhost, or in debug builds of the Android app.
 import { Capacitor } from '@capacitor/core';
 import { supabase } from '../auth/client';
@@ -13,6 +14,8 @@ export type UsageEvent = 'open' | 'flight' | 'mission' | 'import';
 
 const KEY_INSTALL = 'astra-install-id';
 const KEY_OPEN_SENT = 'astra-usage-open';
+/** Set to '1' when the person turned usage counting off in Data & privacy. */
+export const KEY_USAGE_OFF = 'astra-usage-off';
 
 export interface UsageEnv {
   /** navigator.doNotTrack */
@@ -24,14 +27,59 @@ export interface UsageEnv {
   native: boolean;
   /** Android app only: a debug build. */
   nativeDebug: boolean;
+  /** The person switched counting off in the app (the only way to opt out inside the Android app). */
+  optedOut?: boolean;
 }
 
 /** Whether this device may be counted at all. */
 export function usageAllowed(env: UsageEnv): boolean {
+  if (env.optedOut) return false;
   if (env.doNotTrack === '1' || env.doNotTrack === 'yes' || env.globalPrivacyControl === true) return false;
   if (env.native) return !env.nativeDebug;
   // The host name only rules out the website in development: the app has the same host.
   return !['localhost', '127.0.0.1', '[::1]', ''].includes(env.hostname);
+}
+
+type KeyStore = Pick<Storage, 'getItem' | 'setItem' | 'removeItem'>;
+
+/** Whether the person turned usage counting off on this device. */
+export function isUsageOff(store?: Pick<Storage, 'getItem'>): boolean {
+  try {
+    return (store ?? window.localStorage).getItem(KEY_USAGE_OFF) === '1';
+  } catch {
+    return false;
+  }
+}
+
+/** Where the Data & privacy answer is stored (CONSENT_KEY in ./consent, which imports this file). */
+const KEY_PRIVACY_ANSWER = 'sfb.consent.v1';
+
+/**
+ * Whether the person has answered the Data & privacy dialog on this device (or their account's
+ * answer was brought here). Until then nothing is counted and no install id is created: the
+ * dialog is where counting is explained and can be refused.
+ */
+export function hasPrivacyAnswer(store?: Pick<Storage, 'getItem'>): boolean {
+  try {
+    return Boolean((store ?? window.localStorage).getItem(KEY_PRIVACY_ANSWER));
+  } catch {
+    return false;
+  }
+}
+
+/** Turns usage counting off (also forgets the random install id) or back on. */
+export function setUsageOff(off: boolean, store?: KeyStore): void {
+  try {
+    const s = store ?? window.localStorage;
+    if (off) {
+      s.setItem(KEY_USAGE_OFF, '1');
+      s.removeItem(KEY_INSTALL);
+    } else {
+      s.removeItem(KEY_USAGE_OFF);
+    }
+  } catch {
+    // Storage blocked: nothing can be stored or sent anyway.
+  }
 }
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -71,6 +119,9 @@ export function shouldSend(event: UsageEvent, session?: KeyValue): boolean {
 async function send(event: UsageEvent): Promise<void> {
   if (!supabase) return;
   const native = Capacitor.isNativePlatform();
+  // The usage table accepts 'web' and 'android' only (0003_usage_and_admin.sql). The iOS app is
+  // not counted until a migration adds 'ios'; counting it as Android would skew the numbers.
+  if (native && Capacitor.getPlatform() !== 'android') return;
   const info = native ? await nativeInfo() : null;
   const nav = navigator as Navigator & { globalPrivacyControl?: boolean };
   const allowed = usageAllowed({
@@ -79,6 +130,7 @@ async function send(event: UsageEvent): Promise<void> {
     hostname: window.location.hostname,
     native,
     nativeDebug: info?.debug === true,
+    optedOut: isUsageOff() || !hasPrivacyAnswer(),
   });
   if (!allowed || !shouldSend(event)) return;
   const id = installId();

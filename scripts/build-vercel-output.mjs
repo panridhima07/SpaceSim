@@ -35,7 +35,7 @@ if (existsSync(swPath)) {
     // no build.json: keep the timestamp fallback
   }
   const swSource = readFileSync(swPath, 'utf8');
-  const stamped = swSource.replace("const CACHE = 'sfb-v3';", `const CACHE = 'sfb-${buildId}';`);
+  const stamped = swSource.replace(/const CACHE = 'sfb-[^']*';/, `const CACHE = 'sfb-${buildId}';`);
   if (stamped === swSource) console.warn('sw.js cache name not stamped');
   else writeFileSync(swPath, stamped);
 }

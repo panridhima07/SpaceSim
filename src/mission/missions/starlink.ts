@@ -53,12 +53,15 @@ export const STARLINK_MISSION: MissionDef = {
     'Falcon 9 Block 5 launched 21 Starlink V2 Mini satellites from Cape Canaveral SLC-40 on 27 February 2023 into a 365 x 373 km orbit at 43 degrees.',
   vehicle: () => falcon9Block5(TOTAL_PAYLOAD_MASS),
   failureCases,
-  config: { site: SITES.capeCanaveral, epoch: new Date('2023-02-27T23:13:00Z') }, // assumed seconds: the minute is from Everyday Astronaut
+  config: { site: SITES.capeCanaveral, epoch: new Date('2023-02-27T23:13:50Z') }, // liftoff 23:13:50 UTC (NextSpaceflight)
   // Target from the Everyday Astronaut flight page ("373 km x 365 km at 43 degrees").
   // Southward: the south-east azimuth for 43 degrees, as flown from the Cape.
   ascent: {
     target: { perigeeAltitude: 365e3, apogeeAltitude: 373e3, inclinationDeg: 43, southward: true },
     pitchKickDeg: 8,
+    // The press kit has the fairing deployed at T+3:06. SpaceX does not publish its trigger; 450 W/m²
+    // of free-molecular heating (the default is 1135) is the value that puts it there on this simulator.
+    fairingHeatFlux: 450,
   },
   tMax: 3000,
   // Times are the planned timeline from the SpaceX press kit. The press kit is pre-flight and
@@ -67,10 +70,11 @@ export const STARLINK_MISSION: MissionDef = {
     { label: 'Stage 1 MECO', pattern: /Stage 1 burnout/, t: 146 },
     { label: 'Stage 1 separation', pattern: /Stage 1 separation/, t: 150 },
     { label: 'Stage 2 ignition', pattern: /Stage 2 ignition/, t: 157 },
+    { label: 'Fairing deploy', pattern: /Fairing jettison/, t: 186 },
     { label: 'Stage 2 cutoff', pattern: /Stage 2 cutoff/, t: 517 },
   ] as ReferenceEvent[],
   referenceSource:
-    'Planned times from the SpaceX Starlink Group 6-1 press kit (MECO T+2:26, stage separation T+2:30, SES-1 T+2:37, SECO-1 T+8:37); pre-flight, not flown times.',
+    'Planned times from the SpaceX Starlink Group 6-1 press kit (MECO T+2:26, stage separation T+2:30, SES-1 T+2:37, fairing deploy T+3:06, SECO-1 T+8:37); pre-flight, not flown times.',
   payload: {
     label: 'Starlink stack',
     deployAfter: 20,

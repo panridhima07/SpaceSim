@@ -97,7 +97,7 @@ export function computeSnapPoints(design: Design, candidate: Component): SnapPoi
     // 1. Top of stack (only if first part is not already a nose cone)
     if (first.kind !== 'nosecone') {
       const nextFore = foreRadiusOf(first);
-      const match = candidate.kind === 'transition' ? radiiMatch(candAft, nextFore) : radiiMatch(candAft, nextFore);
+      const match = radiiMatch(candAft, nextFore);
       snaps.push({
         id: 'snap-top',
         kind: 'top',

@@ -5,7 +5,14 @@ import { addExternalPart, addInternalPart, createEmptyDesign } from '../builder/
 import { findPreset } from '../builder/parts';
 import { EXPORT_FORMATS } from '../io/exporter';
 import { ALL_MOTORS } from '../ork/motors';
+import { ROCKET_TEMPLATES } from '../builder/templates';
 import type { BodyTube, FinSet, NoseCone } from '../types';
+import { buildOutline } from '../builder/outline';
+
+vi.mock('../builder/outline', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../builder/outline')>();
+  return { ...real, buildOutline: vi.fn(real.buildOutline) };
+});
 
 function makeCallbacks(): BuilderUICallbacks {
   return {
@@ -203,6 +210,50 @@ describe('createBuilderUI', () => {
     expect(cb.onDeletePart).toHaveBeenCalledWith('some-part');
   });
 
+  it('ignores single-key shortcuts and Delete that start inside the outline tree', () => {
+    const bui = createBuilderUI(container, cb);
+    bui.setVisible(true);
+    bui.render({ ...emptyState(), selectedId: 'some-part' });
+
+    const tree = document.createElement('div');
+    tree.setAttribute('role', 'tree');
+    const row = document.createElement('button');
+    tree.append(row);
+    container.append(tree);
+    row.focus();
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'Delete', bubbles: true }));
+    row.dispatchEvent(new KeyboardEvent('keydown', { key: 'm', bubbles: true }));
+    expect(cb.onDeletePart).not.toHaveBeenCalled();
+
+    // Outside the tree the same key still deletes.
+    press('Delete');
+    expect(cb.onDeletePart).toHaveBeenCalledWith('some-part');
+  });
+
+  it('keeps starter parts visible with "Fits my rocket" forced on for an empty rocket', () => {
+    const bui = createBuilderUI(container, cb);
+    bui.setVisible(true);
+    bui.render({ ...emptyState(), fits: () => false });
+    button('Fits my rocket').click();
+    expect(button('Fits my rocket').getAttribute('aria-pressed')).toBe('true');
+    expect(container.querySelector('[data-preset-id="nose-ogive-bt50"]')).not.toBeNull();
+  });
+
+  it('still renders when the outline badge computation throws', () => {
+    const bui = createBuilderUI(container, cb);
+    bui.setVisible(true);
+    let d = createEmptyDesign('Throws');
+    d = addExternalPart(d, findPreset('nose-ogive-bt50')!.create() as NoseCone).design;
+    vi.mocked(buildOutline).mockImplementation(() => {
+      throw new Error('boom');
+    });
+    try {
+      expect(() => bui.render({ ...emptyState(d), selectedId: null })).not.toThrow();
+    } finally {
+      vi.mocked(buildOutline).mockRestore();
+    }
+  });
+
   it('asks before deleting a saved rocket', () => {
     const bui = createBuilderUI(container, cb);
     bui.setVisible(true);
@@ -278,5 +329,138 @@ describe('createBuilderUI', () => {
     expect(shareBtn).not.toBeNull();
     shareBtn!.click();
     expect(cb.onCopyShareLink).toHaveBeenCalledTimes(1);
+  });
+
+  describe('guide, outline and templates', () => {
+    const stateFor = (design: ReturnType<typeof createEmptyDesign>) => ({
+      design,
+      selectedId: null,
+      stats: { length: 0.33, mass: 0.06, stabilityCal: 1.8, twr: 12, motorLabel: 'Estes C6', flaws: [] },
+      canUndo: false,
+      canRedo: false,
+      motors: ALL_MOTORS,
+      savedDesigns: [],
+      completedChallenges: new Set<string>(),
+    });
+    const twoParts = () => {
+      let d = createEmptyDesign('Two');
+      d = addExternalPart(d, findPreset('nose-ogive-bt50')!.create() as NoseCone).design;
+      d = addExternalPart(d, findPreset('tube-bt50-240')!.create() as BodyTube).design;
+      return d;
+    };
+    const dialog = () => container.querySelector<HTMLElement>('.sfb-b-tmpl')!;
+    const backdropOf = () => dialog().parentElement!;
+    const openFromToolbar = () =>
+      Array.from(container.querySelectorAll<HTMLButtonElement>('.sfb-b-top-actions button'))
+        .find((b) => b.textContent === 'Start from a rocket')!
+        .click();
+
+    beforeEach(() => {
+      window.sessionStorage.clear();
+    });
+
+    it('shows the guide for an empty rocket and its button switches the palette category', () => {
+      const bui = createBuilderUI(container, cb);
+      bui.setVisible(true);
+      bui.render(stateFor(createEmptyDesign('Empty')));
+
+      const guide = container.querySelector<HTMLElement>('.sfb-guide')!;
+      expect(guide).not.toBeNull();
+      expect(guide.hidden).toBe(false);
+      expect(guide.textContent).toContain('Add a nose cone');
+      // The old three-step hints give way while the guide shows.
+      expect(container.querySelector('.sfb-b-tutorial')!.classList.contains('is-yielded')).toBe(true);
+
+      guide.querySelector<HTMLButtonElement>('.sfb-guide-btn')!.click();
+      const active = container.querySelector('.sfb-b-cat[aria-selected="true"], .sfb-b-cat.is-active');
+      expect(active?.textContent).toMatch(/nose/i);
+    });
+
+    it('lets the Guide button bring a dismissed guide back', () => {
+      const bui = createBuilderUI(container, cb);
+      bui.setVisible(true);
+      bui.render(stateFor(createEmptyDesign('Empty')));
+      const guide = container.querySelector<HTMLElement>('.sfb-guide')!;
+      guide.querySelector<HTMLButtonElement>('.sfb-guide-close')!.click();
+      expect(guide.hidden).toBe(true);
+      expect(container.querySelector('.sfb-b-tutorial')!.classList.contains('is-yielded')).toBe(false);
+
+      const btn = Array.from(container.querySelectorAll<HTMLButtonElement>('.sfb-b-top-actions button')).find(
+        (b) => b.textContent === 'Guide',
+      )!;
+      expect(btn.getAttribute('aria-pressed')).toBe('false');
+      btn.click();
+      expect(guide.hidden).toBe(false);
+      expect(btn.getAttribute('aria-pressed')).toBe('true');
+    });
+
+    it('swaps the list for the outline tree and selects from a row', () => {
+      const bui = createBuilderUI(container, cb);
+      bui.setVisible(true);
+      const d = twoParts();
+      bui.render(stateFor(d));
+
+      const list = container.querySelector<HTMLElement>('.sfb-b-stack')!;
+      const outlineBtn = Array.from(container.querySelectorAll<HTMLButtonElement>('.sfb-b-viewswitch button')).find(
+        (b) => b.textContent?.startsWith('Outline'),
+      )!;
+      expect(list.classList.contains('sfb-hidden')).toBe(false);
+      outlineBtn.click();
+      expect(list.classList.contains('sfb-hidden')).toBe(true);
+
+      const tree = container.querySelector<HTMLElement>('[role="tree"]')!;
+      expect(tree.closest('.sfb-hidden')).toBeNull();
+      const rows = tree.querySelectorAll<HTMLElement>('[role="treeitem"]');
+      expect(rows.length).toBeGreaterThanOrEqual(d.stack.length);
+
+      tree.querySelector<HTMLElement>(`[data-outline-id="${d.stack[1].id}"] > .sfb-b-outline-row`)!.click();
+      expect(cb.onSelectPart).toHaveBeenCalledWith(d.stack[1].id);
+
+      // The choice is remembered for the session.
+      expect(window.sessionStorage.getItem('sfb.builder.stackView')).toBe('outline');
+    });
+
+    it('lists every template by level and loads one straight onto an empty rocket', () => {
+      const onLoadTemplate = vi.fn();
+      const bui = createBuilderUI(container, { ...cb, onLoadTemplate });
+      bui.setVisible(true);
+      bui.render(stateFor(createEmptyDesign('Empty')));
+      openFromToolbar();
+
+      expect(dialog().getAttribute('role')).toBe('dialog');
+      const items = dialog().querySelectorAll<HTMLButtonElement>('.sfb-b-tmpl-item');
+      expect(items.length).toBe(ROCKET_TEMPLATES.length);
+      expect(dialog().textContent).toContain('Your first rocket');
+
+      items[0].click();
+      expect(onLoadTemplate).toHaveBeenCalledTimes(1);
+      expect(onLoadTemplate.mock.calls[0][0].stack.length).toBeGreaterThan(0);
+      expect(backdropOf().classList.contains('sfb-hidden')).toBe(true);
+    });
+
+    it('asks before replacing a rocket that has parts', () => {
+      const onLoadTemplate = vi.fn();
+      const bui = createBuilderUI(container, { ...cb, onLoadTemplate });
+      bui.setVisible(true);
+      bui.render(stateFor(twoParts()));
+      openFromToolbar();
+
+      dialog().querySelector<HTMLButtonElement>('.sfb-b-tmpl-item')!.click();
+      expect(onLoadTemplate).not.toHaveBeenCalled();
+      expect(dialog().textContent).toContain('Replace the rocket you are building?');
+
+      dialog().querySelector<HTMLButtonElement>('[data-action="confirm"]')!.click();
+      expect(onLoadTemplate).toHaveBeenCalledTimes(1);
+    });
+
+    it('closes the template dialog on Escape', () => {
+      const bui = createBuilderUI(container, cb);
+      bui.setVisible(true);
+      bui.render(stateFor(createEmptyDesign('Empty')));
+      openFromToolbar();
+      expect(backdropOf().classList.contains('sfb-hidden')).toBe(false);
+      window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' }));
+      expect(backdropOf().classList.contains('sfb-hidden')).toBe(true);
+    });
   });
 });

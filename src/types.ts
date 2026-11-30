@@ -37,6 +37,8 @@ interface BaseComponent {
   color?: number;
   /** OpenRocket surface finish ('rough', 'unfinished', 'normal', 'smooth', 'polished', ...). */
   finish?: string;
+  /** Catalogue part this component was picked from in OpenRocket (the file's <preset>). */
+  catalog?: { manufacturer: string; partNo: string; type?: string };
 }
 
 export interface NoseCone extends BaseComponent {

@@ -949,3 +949,81 @@
   }
 }
 
+
+/* ---------- Policy links and account deletion ---------- */
+.auth-legal {
+  margin: 10px 0 0;
+  font-size: 12px;
+  color: rgba(200, 215, 240, 0.7);
+  text-align: center;
+}
+.auth-legal a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+  padding: 6px 2px;
+}
+.auth-btn.auth-danger {
+  color: #ffb4a8;
+  border-color: rgba(255, 120, 100, 0.45);
+}
+.auth-btn.auth-danger:hover:not(:disabled) {
+  background: rgba(255, 90, 70, 0.16);
+}
+.auth-delete {
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: max(16px, env(safe-area-inset-top)) max(16px, env(safe-area-inset-right)) max(16px, env(safe-area-inset-bottom))
+    max(16px, env(safe-area-inset-left));
+  background: rgba(3, 6, 14, 0.72);
+}
+.auth-delete-card {
+  width: min(420px, 100%);
+  padding: 22px;
+  border-radius: 14px;
+  background: #101c30;
+  border: 1px solid rgba(255, 255, 255, 0.12);
+  color: #e8eefc;
+  box-shadow: 0 20px 60px rgba(0, 0, 0, 0.5);
+}
+.auth-delete-card h2 {
+  margin: 0 0 8px;
+  font-size: 20px;
+}
+.auth-delete-card .auth-field {
+  display: grid;
+  gap: 6px;
+  margin: 12px 0;
+}
+.auth-delete-card input {
+  min-height: 44px;
+  padding: 0 12px;
+  border-radius: 8px;
+  border: 1px solid rgba(255, 255, 255, 0.2);
+  background: rgba(255, 255, 255, 0.06);
+  color: inherit;
+  font: inherit;
+  letter-spacing: 0.08em;
+}
+.auth-delete-card .auth-status a {
+  color: #9cc4ff;
+}
+.auth-delete-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.auth-delete-actions .auth-btn {
+  min-height: 44px;
+  width: auto;
+  padding: 0 16px;
+}
+.auth-btn.auth-apple {
+  background: #000;
+  color: #fff;
+  border-color: rgba(255, 255, 255, 0.35);
+  margin-bottom: 8px;
+}

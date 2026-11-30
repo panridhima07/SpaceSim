@@ -18,6 +18,8 @@ import {
   clampMass,
   clampOffset,
   clampRadius,
+  clampRange,
+  cleanCatalog,
   inflateCapped,
   readZipEntry,
   type ZipBudget,
@@ -348,6 +350,7 @@ interface BaseFields {
   cgOverride?: number;
   color?: number;
   finish?: string;
+  catalog?: { manufacturer: string; partNo: string; type?: string };
 }
 
 /** Resolve "auto" radii from adjacent components until nothing changes. */
@@ -526,13 +529,23 @@ function paintOf(el: XNode): number | undefined {
   return (r << 16) | (g << 8) | b;
 }
 
+/** Catalogue part from <preset manufacturer partno type>; falls back to child elements of the same names. */
+function catalogOf(el: XNode): BaseFields['catalog'] {
+  const p = child(el, 'preset');
+  if (!p) return undefined;
+  const pick = (a: string): string => p.getAttribute(a) ?? str(p, a) ?? '';
+  return cleanCatalog({ manufacturer: pick('manufacturer'), partNo: pick('partno'), type: pick('type') });
+}
+
 function base(el: XNode, x: number, length: number, density: number): BaseFields {
   const color = paintOf(el);
   const finish = str(el, 'finish')?.toLowerCase();
+  const catalog = catalogOf(el);
   return {
     id: '', name: nameOf(el), x, length, density, ...overrides(el, x),
     ...(color !== undefined ? { color } : {}),
     ...(finish ? { finish } : {}),
+    ...(catalog ? { catalog } : {}),
   };
 }
 
@@ -665,7 +678,9 @@ function shoulderRings(el: XNode, parent: NoseCone | Transition): Ring[] {
 function makeFins(el: XNode, tag: string, parent: Frame, warnings: string[]): FinSet {
   const count = clampCount(num(el, 'fincount'), 3);
   const thickness = size(el, 'thickness') ?? 0;
-  const cant = (num(el, 'cant') ?? 0) * DEG;
+  const cantRad = (num(el, 'cant') ?? 0) * DEG;
+  // Clamped to +-180 degrees (as the RockSim importer does); a non-finite value becomes 0.
+  const cant = Number.isFinite(cantRad) ? clampRange(cantRad, -Math.PI, Math.PI) : 0;
 
   let finShape: FinSet['finShape'] = 'trapezoid';
   let rootChord = 0;
@@ -750,6 +765,11 @@ function makeFins(el: XNode, tag: string, parent: Frame, warnings: string[]): Fi
   };
 }
 
+/** Ejection delay in seconds, clamped to [0, 10000]; NaN (plugged / no ejection charge) is kept. */
+function clampDelay(d: number): number {
+  return Number.isNaN(d) ? d : clampRange(d, 0, 10000);
+}
+
 function readMotor(mountEl: XNode): MotorRef | undefined {
   const motors = kids(mountEl).filter((k) => tagOf(k) === 'motor');
   if (motors.length === 0) return undefined;
@@ -761,7 +781,7 @@ function readMotor(mountEl: XNode): MotorRef | undefined {
     diameter: clampLength(num(m, 'diameter') ?? 0),
     length: lengthOf(m, 'length'),
     // Missing, "None" or unparsable delay becomes NaN (plugged / no ejection charge).
-    delay: parseFloat(str(m, 'delay') ?? ''),
+    delay: clampDelay(parseFloat(str(m, 'delay') ?? '')),
   };
 }
 
@@ -839,7 +859,7 @@ function makeChute(el: XNode, tag: string, parent: Frame): Parachute {
 
   const cdText = str(el, 'cd');
   const cdVal = cdText !== undefined && !/auto/i.test(cdText) ? parseFloat(cdText) : NaN;
-  const cd = Number.isFinite(cdVal) ? cdVal : isStreamer ? 0.6 : 0.8;
+  const cd = Number.isFinite(cdVal) ? clampRange(cdVal, 0, 10) : isStreamer ? 0.6 : 0.8;
 
   const ev = (str(el, 'deployevent') ?? 'ejection').toLowerCase();
   const deployEvent: Parachute['deployEvent'] =
@@ -852,8 +872,8 @@ function makeChute(el: XNode, tag: string, parent: Frame): Parachute {
     diameter,
     cd,
     deployEvent,
-    deployAltitude: num(el, 'deployaltitude') ?? 0,
-    deployDelay: num(el, 'deploydelay') ?? 0,
+    deployAltitude: clampRange(num(el, 'deployaltitude') ?? 0, 0, 1e6),
+    deployDelay: clampRange(num(el, 'deploydelay') ?? 0, 0, 1e4),
     // Canopy (surface density × area) plus shroud lines (count × length × linear density).
     mass: clampMass((mat.surface ? mat.density * area : 0) + Math.min(MAX_COUNT, Math.max(0, Math.round(num(el, 'linecount') ?? 0))) * lengthOf(el, 'linelength') * densityOfChild(el, 'linematerial')),
   };
@@ -940,7 +960,9 @@ function buildInternal(el: XNode, tag: string, parent: Frame, warnings: string[]
       return makeInnerTube(el, placeAt(el, parent, length, 'top'), length, parent, warnings);
     }
     case 'parachute':
+      return makeChute(el, tag, parent);
     case 'streamer':
+      warnings.push(`"${nameOf(el)}" is a streamer: it is flown as a parachute with a circular canopy of the same area (drag coefficient from the file, or 0.6).`);
       return makeChute(el, tag, parent);
     case 'masscomponent':
       return makeMass(el, parent);
@@ -998,6 +1020,7 @@ function makeSideStack(el: XNode, tag: string, parent: Frame, warnings: string[]
   const components: Component[] = [];
   let cursor = x0;
   let bodyRadius = 0;
+  let shoulderWarned = false;
   for (const r of raws) {
     const length = lengthOf(r.el, 'length');
     const x = cursor;
@@ -1008,6 +1031,12 @@ function makeSideStack(el: XNode, tag: string, parent: Frame, warnings: string[]
         ? makeBodyTube(r.el, x, length, r.fore ?? 0)
         : makeTransition(r.el, x, length, r.fore ?? 0, r.aft ?? 0);
     bodyRadius = Math.max(bodyRadius, r.fore ?? 0, r.aft ?? 0);
+    // Side-stack shoulders are not drawn (unlike the main stack); say so once per side body.
+    if (!shoulderWarned && (r.tag === 'nosecone' || r.tag === 'transition')
+      && (lengthOf(r.el, 'foreshoulderlength') > 0 || lengthOf(r.el, 'aftshoulderlength') > 0)) {
+      shoulderWarned = true;
+      warnings.push(`Shoulders inside "${nameOf(el)}" are not modelled; their mass is left out.`);
+    }
     components.push(comp);
     // Bodies hanging off a side body are collected like any other; their own parts go with this one.
     buildChildren(r.el, frameOf(comp), components, warnings, depth + 1);

@@ -1,0 +1,65 @@
+# Unsigned iOS simulator build: web build, Capacitor sync, then xcodebuild with signing off.
+# Skips cleanly (exit 0 with a notice) until the Capacitor iOS project (ios/App) is committed.
+name: iOS build
+
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths:
+      - 'ios/**'
+      - 'src/**'
+
+permissions:
+  contents: read
+
+jobs:
+  ios:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Check for iOS project
+        id: guard
+        run: |
+          if [ -d ios/App ]; then
+            echo "present=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "::notice title=iOS build skipped::ios/App does not exist; run 'npx cap add ios' and commit ios/ to enable this job."
+            echo "present=false" >> "$GITHUB_OUTPUT"
+          fi
+          exit 0
+
+      - uses: actions/setup-node@v4
+        if: steps.guard.outputs.present == 'true'
+        with:
+          node-version: '22'
+          cache: npm
+
+      - name: Install dependencies
+        if: steps.guard.outputs.present == 'true'
+        run: npm ci
+
+      - name: Build web app
+        if: steps.guard.outputs.present == 'true'
+        env:
+          VITE_SUPABASE_URL: ""
+          VITE_SUPABASE_ANON_KEY: ""
+        run: npm run build
+
+      - name: Sync Capacitor iOS
+        if: steps.guard.outputs.present == 'true'
+        run: npx cap sync ios
+
+      - name: Build iOS app (unsigned, simulator)
+        if: steps.guard.outputs.present == 'true'
+        run: >-
+          xcodebuild
+          -project ios/App/App.xcodeproj
+          -scheme App
+          -configuration Release
+          -sdk iphonesimulator
+          -destination "generic/platform=iOS Simulator"
+          CODE_SIGNING_ALLOWED=NO
+          build

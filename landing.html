@@ -6,6 +6,12 @@
     <meta name="description" content="Fly Chandrayaan-3 from lunar orbit to a soft landing near the Moon's south pole, in your browser." />
     <meta name="theme-color" content="#0a0a0b" />
     <link rel="icon" type="image/png" href="/icon-192.png" />
+    <link rel="canonical" href="https://astra-spaceflight.vercel.app/landing.html" />
+    <meta property="og:title" content="Chandrayaan-3 to the Moon · ASTRA Spaceflight" />
+    <meta property="og:description" content="Fly Chandrayaan-3 from lunar orbit to a soft landing near the Moon's south pole, in your browser." />
+    <meta property="og:type" content="website" />
+    <meta property="og:url" content="https://astra-spaceflight.vercel.app/landing.html" />
+    <meta name="twitter:card" content="summary" />
     <title>Chandrayaan-3 to the Moon · ASTRA Spaceflight</title>
     <style>
       /* Restyled to match the ASTRA SPACEFLIGHT reference and .sfb-root token system:
@@ -420,21 +426,26 @@
         #hud td:first-child { font-size: 9px; letter-spacing: 0.12em; }
         #hud td:last-child { font-size: 12px; white-space: nowrap; padding-left: 6px; }
         #log, #help { display: none; }
-        /* Dock becomes one swipeable row with >= 44x44px touch targets. */
+        /* Dock wraps into rows so every control is on screen: as one swipeable row, most of them
+           (Next burn, Autopilot, Controls) sat off the right edge with nothing to say so. */
         #dock {
           bottom: max(10px, env(safe-area-inset-bottom, 0px));
           width: auto;
           max-width: none;
-          margin: 0 10px;
-          flex-wrap: nowrap;
-          justify-content: flex-start;
-          overflow-x: auto;
-          scrollbar-width: none;
-          padding: 8px 10px;
+          margin: 0 8px;
+          flex-wrap: wrap;
+          justify-content: center;
+          gap: 6px;
+          padding: 6px;
           border-radius: 10px;
         }
-        #dock::-webkit-scrollbar { display: none; }
-        #dock button { flex: none; }
+        #dock button {
+          flex: 1 1 auto;
+          padding-left: 8px;
+          padding-right: 8px;
+          font-size: 11px;
+          letter-spacing: 0.04em;
+        }
         #result { top: auto; bottom: calc(84px + env(safe-area-inset-bottom, 0px)); }
         .sfb-btn,
         a.btn,
@@ -549,6 +560,9 @@
     <div id="dock" class="panel sfb-panel"></div>
     <div id="result" class="panel sfb-panel"></div>
     <div id="busy" class="panel sfb-panel">Flying Chandrayaan-3 from the launch pad to the Moon…</div>
+    <footer style="position:fixed;left:0;right:0;bottom:0;z-index:5;text-align:center;font-size:11px;padding:4px 8px calc(4px + env(safe-area-inset-bottom));pointer-events:none;opacity:.75">
+      <span style="pointer-events:auto"><a href="privacy.html" style="color:inherit">Privacy</a> · <a href="terms.html" style="color:inherit">Terms</a> · <a href="support.html" style="color:inherit">Support</a> · <a href="licenses.html" style="color:inherit">Licences</a></span>
+    </footer>
     <script type="module" src="/src/landing/boot.ts"></script>
   </body>
 </html>

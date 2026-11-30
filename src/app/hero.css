@@ -89,7 +89,7 @@
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: env(safe-area-inset-top, 16px) 20px env(safe-area-inset-bottom, 16px);
+  padding: calc(var(--sat) + 16px) calc(var(--sar) + 20px) calc(var(--sab) + 16px) calc(var(--sal) + 20px);
   overflow-y: auto;
   background: radial-gradient(ellipse at 50% 45%, rgba(14, 14, 16, 0.72), rgba(4, 4, 5, 0.92));
   transition: opacity 360ms cubic-bezier(0.7, 0, 0.84, 0);

@@ -1,10 +1,36 @@
 // Offline support for the website build. Pages (navigations and .html) go network-first so a
 // new release is picked up on the next load, falling back to the cache when offline. Other
 // same-origin GETs (hashed assets, images) are served from cache and refreshed in the background.
-const CACHE = 'sfb-v3';
+// Bumping CACHE makes browsers install this worker as an update; on activate every cache with a
+// different name (the old version's) is deleted, so users start fresh with the precache below.
+const CACHE = 'sfb-v4';
+
+const PRECACHE = [
+  './',
+  './manifest.webmanifest',
+  './landing.html',
+  './privacy.html',
+  './terms.html',
+  './support.html',
+];
+
+const OFFLINE_HTML =
+  '<!doctype html><html lang="en"><head><meta charset="utf-8">' +
+  '<meta name="viewport" content="width=device-width, initial-scale=1"><title>Offline - ASTRA</title>' +
+  '<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;' +
+  'background:#05070d;color:#e6ecf5;font:16px/1.5 system-ui,sans-serif;text-align:center;padding:24px}</style>' +
+  '</head><body><p>You are offline. ASTRA needs a connection for this page.</p></body></html>';
+
+function offlineResponse() {
+  return new Response(OFFLINE_HTML, {
+    status: 503,
+    statusText: 'Offline',
+    headers: { 'Content-Type': 'text/html; charset=utf-8', 'Cache-Control': 'no-store' },
+  });
+}
 
 self.addEventListener('install', (event) => {
-  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(['./', './manifest.webmanifest'])).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE).then((c) => c.addAll(PRECACHE)).then(() => self.skipWaiting()));
 });
 
 self.addEventListener('activate', (event) => {
@@ -37,8 +63,14 @@ self.addEventListener('fetch', (event) => {
           if (cacheable(res)) cache.put(req, res.clone());
           return res;
         } catch (err) {
-          const cached = (await cache.match(req)) || (req.mode === 'navigate' ? await cache.match('./') : undefined);
+          // Same page first (query string ignored), then the app shell only for the app's own path.
+          const cached = await cache.match(req, { ignoreSearch: true });
           if (cached) return cached;
+          if (url.pathname === '/' || url.pathname === '/index.html') {
+            const shell = await cache.match('./');
+            if (shell) return shell;
+          }
+          if (req.mode === 'navigate') return offlineResponse();
           throw err;
         }
       }),

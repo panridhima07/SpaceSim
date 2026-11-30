@@ -1,3 +1,5 @@
 User-agent: *
 Disallow: /admin.html
 Disallow: /admin
+Disallow: /presentation.html
+Sitemap: https://astra-spaceflight.vercel.app/sitemap.xml

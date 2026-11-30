@@ -298,7 +298,7 @@ function meanWind(samples: { speed: number; fromDeg: number }[]): { speed: numbe
 export function averageYears(samples: LaunchWeather[], date: string, hour: number): LaunchWeather {
   const surface = meanWind(samples.map((w) => ({ speed: w.windSpeed, fromDeg: w.windFromDeg })));
   // Winds aloft: average the levels every year reported, matched by index.
-  const levels = Math.min(...samples.map((w) => w.aloft.length));
+  const levels = samples.length > 0 ? Math.min(...samples.map((w) => w.aloft.length)) : 0;
   const aloft: WindAloft[] = [];
   for (let i = 0; i < levels; i++) {
     const w = meanWind(samples.map((s) => ({ speed: s.aloft[i].speed, fromDeg: s.aloft[i].fromDeg })));
@@ -346,6 +346,7 @@ export async function fetchLaunchWeather(
   site: LaunchSiteInfo, date: string, hour: number, opts: FetchWeatherOptions = {},
 ): Promise<LaunchWeather> {
   if (!parseIso(date)) throw new Error('Pick a valid launch date.');
+  if (!Number.isFinite(hour)) throw new Error('Pick a valid launch hour.');
   const h = Math.min(23, Math.max(0, Math.round(hour)));
   const source = sourceForDate(date, opts.today);
   if (source === 'climatology') return fetchClimatology(site, date, h, opts);

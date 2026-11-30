@@ -32,7 +32,7 @@ let cached: Promise<NativeInfo | null> | null = null;
 
 /** Facts about the installed APK. Null on the website, or in an APK from before this plugin existed. */
 export function nativeInfo(): Promise<NativeInfo | null> {
-  if (!Capacitor.isNativePlatform()) return Promise.resolve(null);
+  if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return Promise.resolve(null);
   cached ??= ApkUpdater.info().then(
     (i) => ({
       debug: i.debug === true,

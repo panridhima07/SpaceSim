@@ -272,6 +272,30 @@ describe('orkExport round-trip', () => {
     expect(pMount.kind === 'innertube' && pMount.motor?.designation).toBe('G64W');
     expect(pMount.kind === 'innertube' && pMount.overhang).toBeCloseTo(0.005, 5);
   });
+  it.each([
+    'double', '3-ring', '5-ring', '3-row', '4-star', '5-star', '7-star', '9-star',
+    '4-row', '5-row', '4-grid', '9-grid', '5-cross',
+  ])(
+    'keeps the tube spacing of a %s cluster',
+    (config) => {
+      const src =
+        '<openrocket version="1.9"><rocket><name>C</name><subcomponents><stage><name>S</name><subcomponents>' +
+        '<bodytube><name>B</name><length>0.5</length><radius>0.1</radius><thickness>0.002</thickness><subcomponents>' +
+        '<innertube><name>M</name><position type="top">0</position><length>0.1</length><outerradius>0.012</outerradius>' +
+        `<thickness>0.001</thickness><clusterconfiguration>${config}</clusterconfiguration>` +
+        '<clusterscale>1.5</clusterscale><clusterrotation>0</clusterrotation></innertube>' +
+        '</subcomponents></bodytube></subcomponents></stage></subcomponents></rocket></openrocket>';
+      const sorted = (m: RocketModel): number[][] => {
+        const tube = m.components.find((c) => c.kind === 'innertube');
+        const pts = tube && tube.kind === 'innertube' ? (tube.cluster ?? []) : [];
+        return pts.map(([x, z]) => [Math.round(x * 1e6), Math.round(z * 1e6)]).sort((a, b) => a[0] - b[0] || a[1] - b[1]);
+      };
+      const original = parseOrkXml(src);
+      const reparsed = parseOrkXml(exportOrkXml(original));
+      expect(sorted(original).length).toBeGreaterThan(1);
+      expect(sorted(reparsed)).toEqual(sorted(original));
+    },
+  );
   it('strips XML-invalid control characters from names', () => {
     const d = createEmptyDesign('Bad' + String.fromCharCode(1) + 'Name');
     const xml = exportOrkXml(d);

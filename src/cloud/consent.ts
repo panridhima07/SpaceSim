@@ -2,6 +2,9 @@
 // The stylesheet (./consent.css) is imported by whoever wires this in, not here.
 
 import { CONSENT_VERSION, type ConsentState } from './types';
+import { isUsageOff, logUsage, setUsageOff } from './usage';
+import { policyLink } from '../auth/links';
+import { onBack } from '../app/native';
 
 export const CONSENT_KEY = 'sfb.consent.v1';
 
@@ -124,7 +127,7 @@ export function showConsentDialog(
     el(
       'p',
       '',
-      'The rocket files you upload, the fixes you make to how we drew them, and your flight results are stored and used to train our rocket-building model.',
+      'The fixes you make to how we drew an imported rocket file (part sizes, materials, which parts it has) are used to train our rocket-building model.',
     ),
     el('p', '', 'Your name and email are never part of that data.'),
     el('p', '', 'You can turn this off at any time and it stops from then on.'),
@@ -133,6 +136,31 @@ export function showConsentDialog(
   if (!signedIn) {
     optional.append(el('p', 'sfb-consent-note', 'Sign in to take part'));
   }
+
+  // Anonymous usage counts (src/cloud/usage.ts). Inside the Android app this switch is the only
+  // way to opt out, since the WebView sends neither Do Not Track nor Global Privacy Control.
+  const usage = el('section', 'sfb-consent-section');
+  const usageRow = el('label', 'sfb-consent-switch');
+  const usageInput = el('input');
+  usageInput.type = 'checkbox';
+  usageInput.setAttribute('role', 'switch');
+  usageInput.id = `${uid}-usage`;
+  usageInput.checked = !isUsageOff();
+  const usageTrack = el('span', 'sfb-consent-track');
+  usageTrack.setAttribute('aria-hidden', 'true');
+  usageTrack.append(el('span', 'sfb-consent-thumb'));
+  usageRow.append(usageInput, usageTrack, el('span', 'sfb-consent-switch-label', 'Count my app use anonymously'));
+  const usageDetail = el(
+    'p',
+    'sfb-consent-detail',
+    'A random ID on this device, the day, the platform and app version, whether you are signed in, and how many app opens, flights, missions and imports. No name, email or rocket data. Kept up to 400 days. No thanks turns this off too.',
+  );
+  usageDetail.id = `${uid}-usage-detail`;
+  usageInput.setAttribute('aria-describedby', usageDetail.id);
+  usage.append(usageRow, usageDetail);
+
+  const policy = el('p', 'sfb-consent-foot');
+  policy.append(policyLink('privacy', 'Privacy policy'));
 
   const guest = signedIn ? null : el('p', 'sfb-consent-guest', 'As a guest, your data stays in this browser.');
 
@@ -145,20 +173,41 @@ export function showConsentDialog(
 
   const foot = el('p', 'sfb-consent-foot', 'You can change this later from your account menu.');
 
-  card.append(title, intro, always, optional);
+  card.append(title, intro, always, optional, usage);
   if (guest) card.append(guest);
-  card.append(actions, foot);
+  card.append(policy, actions, foot);
   root.append(card);
 
   return new Promise<ConsentState>((resolve) => {
     let done = false;
-    const finish = (research: boolean) => {
+    let unregisterBack = () => {};
+    const finish = (research: boolean, applyUsage = true, unchanged?: ConsentState) => {
       if (done) return;
       done = true;
+      unregisterBack();
+      if (applyUsage) setUsageOff(!usageInput.checked);
       root.removeEventListener('keydown', onKey, true);
       root.remove();
       if (previous && previous.isConnected) previous.focus();
-      resolve({ research: signedIn && research, version: CONSENT_VERSION, decidedAt: Date.now() });
+      resolve(unchanged ? { ...unchanged } : { research: signedIn && research, version: CONSENT_VERSION, decidedAt: Date.now() });
+      // Counting waits for this answer, so the app opening was not counted yet: count it now if
+      // counting was left on. The caller stores the answer first; an 'open' is sent once a session.
+      if (applyUsage && usageInput.checked) window.setTimeout(() => logUsage('open'), 0);
+    };
+    // Closing without choosing. An earlier answer to this same wording is handed back as it was,
+    // with its own date: a fresh date would make this device's old answer look newer than a
+    // withdrawal made since on another device, and overwrite it at the next sync.
+    const closeUnchanged = () => {
+      const cur = opts.current;
+      const same = cur && cur.version === CONSENT_VERSION && cur.research === (signedIn && cur.research);
+      if (!cur) {
+        // Never answered: dismissing is "No thanks" for everything optional, usage counting included.
+        usageInput.checked = false;
+        finish(false);
+        return;
+      }
+      finish(Boolean(cur.research), false, same ? cur : undefined);
+
     };
 
     const onKey = (e: KeyboardEvent) => {
@@ -167,7 +216,7 @@ export function showConsentDialog(
         e.stopPropagation();
         // Escape closes without changing anything: a reopened dialog keeps the earlier answer
         // (it must not quietly withdraw an opt-in); a first-time dialog counts as "No thanks".
-        finish(Boolean(opts.current?.research));
+        closeUnchanged();
         return;
       }
       if (e.key !== 'Tab') return;
@@ -193,8 +242,17 @@ export function showConsentDialog(
     };
 
     save.addEventListener('click', () => finish(input.checked));
-    decline.addEventListener('click', () => finish(false));
+    // "No thanks" declines everything optional: research sharing and usage counts.
+    decline.addEventListener('click', () => {
+      usageInput.checked = false;
+      finish(false);
+    });
     root.addEventListener('keydown', onKey, true);
+    // Android Back behaves like Escape: closes without changing the earlier answer.
+    unregisterBack = onBack(() => {
+      closeUnchanged();
+      return true;
+    });
     // Backdrop clicks are deliberately ignored: a consent choice must be made on purpose.
 
     parent.append(root);

@@ -7,7 +7,10 @@ import './auth.css';
 import type { Session } from '@supabase/supabase-js';
 import {
   currentSession,
+  deleteAccount,
   listenForNativeCallback,
+  offersAppleSignIn,
+  signInWithApple,
   onSignedIn,
   parseAuthCallback,
   resendConfirmation,
@@ -18,6 +21,8 @@ import {
   supabase,
 } from './client';
 import { createJourney } from './journey';
+import { policyLink, policyUrl } from './links';
+import { onBack } from '../app/native';
 import { PRESETS, type MissionPreset } from './presets';
 
 type View = 'signin' | 'signup' | 'verify';
@@ -54,7 +59,7 @@ function buildPitch(): HTMLElement {
   const title = el('h1', 'auth-title');
   title.append('ASTRA ', el('span', '', 'SPACEFLIGHT'));
   pitch.append(
-    el('p', 'auth-kicker', 'ASTRA 2026 · VIT BHOPAL'),
+    el('p', 'auth-kicker', 'Build it. Fly it. Find the flaw.'),
     title,
     el('p', 'auth-lede', 'Design a rocket, fly it, and find its flaws before you build it.'),
   );
@@ -106,7 +111,7 @@ interface CaptionDef {
 }
 
 const CAPTIONS: CaptionDef[] = [
-  { a: -1, b: 0.05, kicker: 'ASTRA 2026 · VIT BHOPAL', heading: 'ASTRA SPACEFLIGHT', line: 'Scroll to fall from the galaxy to the launch pad.' },
+  { a: -1, b: 0.05, kicker: 'Rocket builder · flight simulator', heading: 'ASTRA SPACEFLIGHT', line: 'Scroll to fall from the galaxy to the launch pad.' },
   { a: 0.07, b: 0.24, kicker: '01 · The Milky Way', heading: '100,000 light-years across', line: 'Somewhere in one of its spiral arms is a small yellow star.' },
   { a: 0.28, b: 0.44, kicker: '02 · The neighbourhood', heading: 'The nearest stars', line: 'Alpha Centauri is 4.4 light-years away. Sirius, the brightest star in our sky, is 8.6.' },
   { a: 0.5, b: 0.66, kicker: '03 · The solar system', heading: 'One star, eight planets', line: 'The third one out has oceans, and people who build rockets.' },
@@ -485,6 +490,14 @@ function mountGate(
     google.innerHTML = GOOGLE_ICON;
     google.append(el('span', '', 'Continue with Google'));
     google.addEventListener('click', () => void run(google, signInWithGoogle));
+    if (offersAppleSignIn()) {
+      // App Store guideline 4.8: an equivalent option, shown first and at least as prominent.
+      const apple = el('button', 'auth-btn auth-apple');
+      apple.type = 'button';
+      apple.append(el('span', '', '  Continue with Apple'));
+      apple.addEventListener('click', () => void run(apple, signInWithApple));
+      card.append(apple);
+    }
     card.append(google, el('div', 'auth-or', 'or'));
 
     const form = el('form');
@@ -537,7 +550,8 @@ function mountGate(
       swap,
       guest,
       // src/cloud/usage.ts
-      el('p', 'auth-hint auth-usage-note', 'We count app opens and flights anonymously. No personal data is stored with them.'),
+      el('p', 'auth-hint auth-usage-note', 'We count app use anonymously (opens, flights, missions, imports). Turn it off in Data & privacy.'),
+      legalRow(),
     );
   };
 
@@ -578,14 +592,14 @@ function mountNotConfigured(onBypass: (presetId?: string) => void): { remove: ()
   };
 }
 
-// "Continue as guest" is remembered for this tab so moving between pages (builder and Moon
-// landing) or reloading does not show the sign-in wall again. Sign out clears it.
+// "Continue as guest" is remembered on this device (localStorage) so moving between pages,
+// reloading or reopening the app does not show the sign-in wall again. Sign out clears it.
 const GUEST_KEY = 'astra-guest';
 const guestSession = (): Session => ({ user: { email: 'Guest' } }) as unknown as Session;
 
 function rememberGuest(): void {
   try {
-    window.sessionStorage.setItem(GUEST_KEY, '1');
+    window.localStorage.setItem(GUEST_KEY, '1');
   } catch {
     // Private windows can refuse storage; the guest choice then lasts for this page only.
   }
@@ -593,7 +607,7 @@ function rememberGuest(): void {
 
 function isRememberedGuest(): boolean {
   try {
-    return window.sessionStorage.getItem(GUEST_KEY) === '1';
+    return window.localStorage.getItem(GUEST_KEY) === '1' || window.sessionStorage.getItem(GUEST_KEY) === '1';
   } catch {
     return false;
   }
@@ -601,10 +615,127 @@ function isRememberedGuest(): boolean {
 
 function forgetGuest(): void {
   try {
+    window.localStorage.removeItem(GUEST_KEY);
     window.sessionStorage.removeItem(GUEST_KEY);
   } catch {
     // Nothing stored.
   }
+}
+
+/** Privacy · Terms · Support links, for the sign-in card and the account menu. */
+function legalRow(): HTMLElement {
+  const row = el('p', 'auth-legal');
+  row.append(policyLink('privacy', 'Privacy'), ' · ', policyLink('terms', 'Terms'), ' · ', policyLink('support', 'Support'));
+  return row;
+}
+
+function isGuestSession(session: Session): boolean {
+  return !session.user?.id;
+}
+
+/**
+ * Asks for the word DELETE before deleting the account (src/auth/client.ts deleteAccount). On
+ * success the page reloads to the sign-in screen; on failure the reason is shown in the dialog.
+ */
+export function showDeleteAccountDialog(address: string, returnFocus?: HTMLElement): void {
+  const root = el('div', 'auth-delete');
+  const card = el('div', 'auth-delete-card');
+  card.setAttribute('role', 'alertdialog');
+  card.setAttribute('aria-modal', 'true');
+  card.setAttribute('aria-labelledby', 'auth-delete-title');
+  const title = el('h2', '', 'Delete your account?');
+  title.id = 'auth-delete-title';
+  const body = el(
+    'p',
+    'auth-hint',
+    `This permanently deletes ${address}, your saved rockets, uploaded files, import fixes and flight results. It cannot be undone. Rockets saved on this device stay on this device.`,
+  );
+  const label = el('label', 'auth-field');
+  label.append(el('span', '', 'Type DELETE to confirm'));
+  const input = el('input');
+  input.autocomplete = 'off';
+  input.setAttribute('autocapitalize', 'characters');
+  label.append(input);
+  const status = el('p', 'auth-status');
+  status.setAttribute('role', 'status');
+  const actions = el('div', 'auth-delete-actions');
+  const cancel = el('button', 'auth-btn', 'Cancel');
+  cancel.type = 'button';
+  const confirm = el('button', 'auth-btn auth-danger', 'Delete account');
+  confirm.type = 'button';
+  confirm.disabled = true;
+  actions.append(cancel, confirm);
+  card.append(title, body, label, status, actions);
+  root.append(card);
+
+  let unregisterBack = () => {};
+  const close = () => {
+    root.remove();
+    window.removeEventListener('keydown', onKey, true);
+    unregisterBack();
+    returnFocus?.focus();
+  };
+  // Capture on window, before the app's own key handlers (Space launches a flight), and keep
+  // every key inside the dialog while it is open.
+  const onKey = (e: KeyboardEvent) => {
+    e.stopImmediatePropagation();
+    if (e.key === 'Escape') {
+      e.preventDefault();
+      if (!confirm.dataset.busy) close();
+      return;
+    }
+    if (e.key !== 'Tab') return;
+    const items = [input, cancel, confirm].filter((b) => !b.disabled);
+    const first = items[0];
+    const last = items[items.length - 1];
+    if (!first || !last) { e.preventDefault(); return; } // everything is disabled mid-deletion: Tab stays put
+    const active = document.activeElement;
+    if (e.shiftKey && (active === first || !card.contains(active))) {
+      e.preventDefault();
+      last.focus();
+    } else if (!e.shiftKey && (active === last || !card.contains(active))) {
+      e.preventDefault();
+      first.focus();
+    }
+  };
+  input.addEventListener('input', () => {
+    if (confirm.dataset.busy) return; // a deletion is under way: typing must not re-arm the button
+    confirm.disabled = input.value.trim().toUpperCase() !== 'DELETE';
+  });
+  cancel.addEventListener('click', close);
+  confirm.addEventListener('click', async () => {
+    if (confirm.dataset.busy) return;
+    confirm.dataset.busy = '1';
+    confirm.disabled = true;
+    cancel.disabled = true;
+    input.disabled = true;
+    status.textContent = 'Deleting…';
+    try {
+      const outcome = await deleteAccount();
+      status.textContent =
+        outcome === 'already-deleted' ? 'This account was already deleted. Signing out.' : 'Your account has been deleted.';
+      window.setTimeout(() => window.location.reload(), 1200);
+    } catch (err) {
+      delete confirm.dataset.busy;
+      cancel.disabled = false;
+      input.disabled = false;
+      input.focus(); // focus fell to the page when the field was disabled
+      confirm.disabled = input.value.trim().toUpperCase() !== 'DELETE';
+      status.textContent = err instanceof Error ? err.message : 'Could not delete your account. Try again.';
+      const help = policyLink('support', 'Get help on the support page');
+      help.href = policyUrl('support', undefined, 'delete-account');
+      status.append(' ', help);
+    }
+  });
+  window.addEventListener('keydown', onKey, true);
+  // Android Back closes the dialog like Escape (src/app/native.ts).
+  unregisterBack = onBack(() => {
+    if (!root.isConnected) return false;
+    if (!confirm.dataset.busy) close();
+    return true;
+  });
+  document.body.append(root);
+  input.focus();
 }
 
 /** A small account button, bottom-left, with the signed-in email and a sign-out action. */
@@ -635,7 +766,26 @@ function mountAccountChip(session: Session): void {
     toggle.setAttribute('aria-expanded', 'false');
     window.dispatchEvent(new Event('astra-open-consent'));
   });
-  menu.append(el('span', 'auth-chip-email', address), privacy, out);
+  const settings = el('button', 'auth-btn', 'Settings & about');
+  settings.type = 'button';
+  settings.addEventListener('click', () => {
+    menu.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    window.dispatchEvent(new Event('astra-open-settings'));
+  });
+  menu.append(el('span', 'auth-chip-email', address), settings, privacy);
+  // Guests have no account to delete; their rockets live only on this device.
+  if (!isGuestSession(session)) {
+    const del = el('button', 'auth-btn auth-danger', 'Delete account');
+    del.type = 'button';
+    del.addEventListener('click', () => {
+      menu.hidden = true;
+      toggle.setAttribute('aria-expanded', 'false');
+      showDeleteAccountDialog(address, toggle);
+    });
+    menu.append(del);
+  }
+  menu.append(out, legalRow());
   toggle.addEventListener('click', () => {
     menu.hidden = !menu.hidden;
     toggle.setAttribute('aria-expanded', String(!menu.hidden));
@@ -645,6 +795,13 @@ function mountAccountChip(session: Session): void {
       menu.hidden = true;
       toggle.setAttribute('aria-expanded', 'false');
     }
+  });
+  // Android Back closes the open menu first (src/app/native.ts).
+  onBack(() => {
+    if (menu.hidden) return false;
+    menu.hidden = true;
+    toggle.setAttribute('aria-expanded', 'false');
+    return true;
   });
   chip.addEventListener('keydown', (e) => {
     if (e.key === 'Escape' && !menu.hidden) {

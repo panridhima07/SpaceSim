@@ -1,0 +1,72 @@
+/* Settings & About dialog. Scoped under .sfb-settings; same visual language as the consent dialog. */
+.sfb-settings {
+  --s-ink: #ededee;
+  --s-dim: #9aa6bb;
+  --s-line: rgba(255, 255, 255, 0.1);
+  --s-acc: #f5a65b;
+  position: fixed;
+  inset: 0;
+  z-index: 10000;
+  display: grid;
+  place-items: center;
+  padding: max(20px, env(safe-area-inset-top)) max(20px, env(safe-area-inset-right)) max(20px, env(safe-area-inset-bottom)) max(20px, env(safe-area-inset-left));
+  color: var(--s-ink);
+  font: 14px/1.45 'Inter', 'Segoe UI', system-ui, -apple-system, Roboto, sans-serif;
+  color-scheme: dark;
+  background: rgba(5, 8, 14, 0.66);
+}
+.sfb-settings *, .sfb-settings *::before, .sfb-settings *::after { box-sizing: border-box; }
+.sfb-settings-card {
+  width: 100%;
+  max-width: 460px;
+  max-height: calc(100dvh - 40px);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  padding: 24px 24px 20px;
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+  border: 1px solid var(--s-line);
+  border-radius: 10px;
+  background: rgba(16, 28, 48, 0.97);
+  box-shadow: 0 14px 50px rgba(0, 0, 0, 0.55), inset 0 1px 0 rgba(255, 255, 255, 0.05);
+}
+.sfb-settings-card:focus { outline: none; }
+.sfb-settings-title { margin: 0; font-size: 22px; font-weight: 600; }
+.sfb-settings-h { margin: 0 0 6px; font-size: 12px; letter-spacing: 0.08em; text-transform: uppercase; color: var(--s-dim); font-weight: 600; }
+.sfb-settings-sec { display: flex; flex-direction: column; gap: 6px; }
+.sfb-settings-sec p { margin: 0; color: var(--s-dim); }
+.sfb-settings-sec p.sfb-settings-name { color: var(--s-ink); font-weight: 600; }
+.sfb-settings-opt {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 44px;
+  padding: 0 12px;
+  border: 1px solid var(--s-line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.sfb-settings-opt:has(input:checked) { border-color: var(--s-acc); }
+.sfb-settings-opt input { accent-color: var(--s-acc); width: 18px; height: 18px; margin: 0; }
+.sfb-settings-links { display: flex; flex-wrap: wrap; gap: 4px 8px; }
+.sfb-settings-links a {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  padding: 0 8px;
+  color: var(--s-acc);
+}
+.sfb-settings-btn {
+  min-height: 44px;
+  padding: 0 16px;
+  font: inherit;
+  color: var(--s-ink);
+  background: rgba(255, 255, 255, 0.06);
+  border: 1px solid var(--s-line);
+  border-radius: 8px;
+  cursor: pointer;
+}
+.sfb-settings-btn:hover { background: rgba(255, 255, 255, 0.1); }
+.sfb-settings-btn:focus-visible, .sfb-settings-opt:focus-within, .sfb-settings-links a:focus-visible { outline: 2px solid var(--s-acc); outline-offset: 2px; }
+.sfb-settings-close { align-self: flex-end; }

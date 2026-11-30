@@ -14,6 +14,7 @@ import {
 import { STRESS_FLIGHT_COUNT } from '../physics/sweep';
 import type { CameraMode, RocketInfo, ToggleName, UI, UICallbacks } from './uiTypes';
 import { attachTilt } from './tilt';
+import { onBack } from './native';
 import { IMPORT_ACCEPT } from '../io/importer';
 import {
   LAUNCH_SITES,
@@ -754,6 +755,21 @@ export function createUI(container: HTMLElement, cb: UICallbacks, opts: CreateUI
     toggleGroup.append(b);
   }
 
+  // Constellation lines. The app owns the state and listens for the C key (main.ts), so the
+  // button sends that same key press; the C case in the keydown handler below keeps it in sync.
+  let constellationsOn = false;
+  const constellationBtn = button('Constellations', 'sfb-btn-constellations', () => {
+    window.dispatchEvent(new KeyboardEvent('keydown', { key: 'c', bubbles: true }));
+  }, 'Toggle constellation lines (C)');
+  constellationBtn.setAttribute('aria-pressed', 'false');
+  toggleGroup.append(constellationBtn);
+
+  function markConstellations(on: boolean): void {
+    constellationsOn = on;
+    constellationBtn.classList.toggle('is-active', on);
+    constellationBtn.setAttribute('aria-pressed', String(on));
+  }
+
   /** Dock state only, for a flaw jump that the app applies itself. */
   function setToggleVisual(name: ToggleName, on: boolean): void {
     toggleState[name] = on;
@@ -885,6 +901,7 @@ export function createUI(container: HTMLElement, cb: UICallbacks, opts: CreateUI
   const sheetHead = h('div', 'sfb-sheet-head');
   sheetHead.append(handle, sheetRow);
   const sheet = h('section', 'sfb-hud sfb-sheet');
+  sheet.setAttribute('role', 'dialog');
   sheet.setAttribute('aria-label', 'Menu');
   sheet.append(sheetHead, sheetBody);
 
@@ -928,6 +945,13 @@ export function createUI(container: HTMLElement, cb: UICallbacks, opts: CreateUI
   }
 
   setTab('rocket');
+
+  // Android Back closes the open sheet before anything else.
+  onBack(() => {
+    if (!sheetIsOpen()) return false;
+    closeSheet();
+    return true;
+  });
 
   // ===== Layout: desktop columns vs. phone HUD =====
   // Both layouts re-parent the same panel nodes, so each cell and control exists once.
@@ -1018,6 +1042,11 @@ export function createUI(container: HTMLElement, cb: UICallbacks, opts: CreateUI
       case '3':
       case '4':
         selectCamera(CAMERAS[Number(e.key) - 1].mode);
+        break;
+      case 'c':
+      case 'C':
+        // Mirrors the C handler in main.ts, which flips the constellation lines in flight mode.
+        if (!e.repeat) markConstellations(!constellationsOn);
         break;
       case 'Escape':
         if (sheetIsOpen()) closeSheet();

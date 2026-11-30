@@ -213,3 +213,103 @@ describe('buildLauncherMesh', () => {
     }
   });
 });
+
+describe('stowed grid fins and landing legs', () => {
+  const R = 1.83;
+  const STAGE_LENGTH = 42;
+  const withAppendages: LauncherSpec = {
+    name: 'F9-like',
+    stages: [
+      {
+        name: 'Stage 1',
+        length: STAGE_LENGTH,
+        radius: R,
+        engineCount: 9,
+        gridFins: { count: 4, span: 1.5, chord: 1.2, stationFromTop: 2.0 },
+        legs: { count: 4, length: 10 },
+      },
+      { name: 'Stage 2', length: 14, radius: R, engineCount: 1 },
+    ],
+    payload: { length: 4, radius: 1.5 },
+    fairing: { length: 13, radius: 2.6 },
+  };
+  const withoutAppendages: LauncherSpec = {
+    ...withAppendages,
+    stages: [
+      { name: 'Stage 1', length: STAGE_LENGTH, radius: R, engineCount: 9 },
+      withAppendages.stages[1],
+    ],
+  };
+
+  function countDescendants(obj: THREE.Object3D): number {
+    let n = 0;
+    obj.traverse(() => {
+      n++;
+    });
+    return n - 1; // exclude the root itself
+  }
+
+  function namedMeshes(root: THREE.Object3D, prefix: 'gridfin-' | 'leg-'): THREE.Mesh[] {
+    const out: THREE.Mesh[] = [];
+    root.traverse((o) => {
+      if (o instanceof THREE.Mesh && o.name.startsWith(prefix)) out.push(o);
+    });
+    return out;
+  }
+
+  it('a spec without the new fields adds no gridfin-/leg- objects and the difference in size is exactly 8 meshes', () => {
+    const plain = buildLauncherMesh(withoutAppendages);
+    expect(namedMeshes(plain.group, 'gridfin-')).toHaveLength(0);
+    expect(namedMeshes(plain.group, 'leg-')).toHaveLength(0);
+    const full = buildLauncherMesh(withAppendages);
+    expect(countDescendants(full.group) - countDescendants(plain.group)).toBe(4 + 4);
+    disposeLauncher(plain);
+    disposeLauncher(full);
+  });
+
+  it('with the fields set, there are exactly count fins and legs, all children of the stage group', () => {
+    const mesh = buildLauncherMesh(withAppendages);
+    const stage = mesh.stageGroups[0];
+    const fins = namedMeshes(mesh.group, 'gridfin-');
+    const legs = namedMeshes(mesh.group, 'leg-');
+    expect(fins).toHaveLength(4);
+    expect(legs).toHaveLength(4);
+    for (const m of [...fins, ...legs]) expect(m.parent).toBe(stage);
+    expect(fins.map((m) => m.name)).toEqual(['gridfin-0', 'gridfin-1', 'gridfin-2', 'gridfin-3']);
+    expect(legs.map((m) => m.name)).toEqual(['leg-0', 'leg-1', 'leg-2', 'leg-3']);
+    disposeLauncher(mesh);
+  });
+
+  it('every fin and leg stays radially within the skin (R - 0.01 .. R + 1.2) and within the stage length', () => {
+    const mesh = buildLauncherMesh(withAppendages);
+    const parts = [...namedMeshes(mesh.group, 'gridfin-'), ...namedMeshes(mesh.group, 'leg-')];
+    expect(parts).toHaveLength(8);
+    const v = new THREE.Vector3();
+    for (const m of parts) {
+      m.updateMatrixWorld(true);
+      const pos = m.geometry.attributes.position as THREE.BufferAttribute;
+      for (let i = 0; i < pos.count; i++) {
+        v.fromBufferAttribute(pos, i).applyMatrix4(m.matrixWorld);
+        const radial = Math.hypot(v.x, v.z);
+        expect(radial).toBeGreaterThanOrEqual(R - 0.01);
+        expect(radial).toBeLessThanOrEqual(R + 1.2);
+        expect(v.y).toBeGreaterThanOrEqual(-1e-6);
+        expect(v.y).toBeLessThanOrEqual(STAGE_LENGTH + 1e-6);
+      }
+    }
+    disposeLauncher(mesh);
+  });
+
+  it('all fins share one geometry and all legs share one geometry, and each fin is under 60 triangles', () => {
+    const mesh = buildLauncherMesh(withAppendages);
+    const fins = namedMeshes(mesh.group, 'gridfin-');
+    const legs = namedMeshes(mesh.group, 'leg-');
+    expect(new Set(fins.map((m) => m.geometry)).size).toBe(1);
+    expect(new Set(legs.map((m) => m.geometry)).size).toBe(1);
+    const finTris = fins[0].geometry.index
+      ? fins[0].geometry.index.count / 3
+      : fins[0].geometry.attributes.position.count / 3;
+    expect(finTris).toBeLessThan(60);
+    disposeLauncher(mesh);
+  });
+});

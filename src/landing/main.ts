@@ -27,7 +27,12 @@ import { llToMF, type HazardMap, type Terrain } from '../lunar/terrain';
 import { RE, moonPosition, moonVelocity } from '../mission/engine';
 import { attachTilt } from '../app/tilt';
 import { disposeGroup } from '../render/rocketMesh';
+import { buildVikram, plumeFlicker, type LanderModel } from './vikram';
 import { createFlightDeck, type DeckInput, type DeckState } from '../app/flightDeck';
+import { createAtmosphere, createLandingDust } from './fx';
+import { createEarth, createStarfield, createSunGlare } from './bodies';
+import { flyInPose, flyInStart, type FlyInPose, type FlyInStart } from './flyIn';
+import { createLaunchView,groundRelativeDir, launchCameraDistanceKm, launchWarp } from './launchView';
 
 const DEG = Math.PI / 180;
 const DAY = 86400;
@@ -45,19 +50,6 @@ attachTilt([$('brand'), hud, logEl, dock]);
 const renderer = new THREE.WebGLRenderer({ antialias: true, logarithmicDepthBuffer: true });
 renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
 view.appendChild(renderer.domElement);
-
-function starField(radius: number): THREE.Points {
-  const n = 1800, pos = new Float32Array(n * 3);
-  for (let i = 0; i < n; i++) {
-    const z = 2 * Math.random() - 1, a = 2 * Math.PI * Math.random(), s = Math.sqrt(1 - z * z);
-    pos.set([radius * s * Math.cos(a), radius * z, radius * s * Math.sin(a)], i * 3);
-  }
-  const geo = new THREE.BufferGeometry();
-  geo.setAttribute('position', new THREE.BufferAttribute(pos, 3));
-  const stars = new THREE.Points(geo, new THREE.PointsMaterial({ color: 0xcfd8ea, size: 1.4, sizeAttenuation: false }));
-  stars.frustumCulled = false;
-  return stars;
-}
 
 function loadTexture(file: string, onLoad: (t: THREE.Texture) => void): void {
   new THREE.TextureLoader().load(`./assets/space/${file}`, (t) => { t.colorSpace = THREE.SRGBColorSpace; onLoad(t); }, undefined, () => {});
@@ -137,14 +129,19 @@ cControls.enablePan = false;
 cControls.enableDamping = true;
 cControls.minDistance = 2600;
 cControls.maxDistance = 2.5e6;
-cScene.add(starField(4e6), new THREE.AmbientLight(0x8fa4c8, 0.32));
+const cStars = createStarfield(4e6);
+cScene.add(cStars, new THREE.AmbientLight(0x8fa4c8, 0.32));
 const cSun = new THREE.DirectionalLight(0xfff6e6, 2.6);
 cScene.add(cSun, cSun.target);
 
-const earthMat = new THREE.MeshStandardMaterial({ color: 0x2f6fb5, roughness: 1, metalness: 0 });
-loadTexture('earth_atmos_2048.jpg', (t) => { earthMat.map = t; earthMat.color.set(0xffffff); earthMat.needsUpdate = true; });
-const earthMesh = new THREE.Mesh(new THREE.SphereGeometry(RE * KM, 96, 48), earthMat);
-cScene.add(earthMesh);
+const earth = createEarth(RE * KM);
+loadTexture('earth_atmos_2048.jpg', (t) => earth.setMap(t));
+const earthMesh = earth.surface;
+cScene.add(earth.group);
+const sunGlare = createSunGlare();
+cScene.add(sunGlare.sprite);
+const cSunDir = new THREE.Vector3(1, 0, 0);
+cScene.add(createAtmosphere(RE * KM));
 
 const moonGroup = new THREE.Group(); // at the Moon, axes not turning: the lunar part of the path lives here
 cScene.add(moonGroup);
@@ -167,6 +164,14 @@ const craftGlow = new THREE.Points(craftGeo, new THREE.PointsMaterial({ color: 0
 craft.frustumCulled = craftGlow.frustumCulled = false;
 craft.renderOrder = 3; craftGlow.renderOrder = 2;
 cScene.add(craft, craftGlow);
+
+// The launch, close up: the LVM3 itself on its pad, staging as it climbs. The same scene and camera
+// as the rest of the journey; the camera simply starts beside the rocket and pulls back to orbit.
+const launchView = createLaunchView();
+cScene.add(launchView.group);
+const lvVel = new THREE.Vector3(), lvDir = new THREE.Vector3();
+/** Seconds since liftoff at journey time `t`. */
+const sinceLiftoff = (t: number): number => t - (rec.events.find((e) => e.id === 'liftoff')?.t ?? rec.t[0]);
 
 interface PathLines { flown: THREE.Line; ahead: THREE.Line; burns: THREE.LineSegments; first: number; count: number }
 let geoPath: PathLines | null = null, lunPath: PathLines | null = null;
@@ -247,9 +252,28 @@ function placeCruise(dt: number): void {
   moonMesh.quaternion.setFromRotationMatrix(mBasis);
   earthMesh.rotation.y = gmstFromJd(jd);
   (craftGeo.attributes.position as THREE.BufferAttribute).setXYZ(0, cPos.x, cPos.y, cPos.z).needsUpdate = true;
-  craftGlow.visible = st.burning;
-  eqAxisToScene(eclToEq(sunDirEcl(jd), rec.epochJD), cTmp);
-  cSun.position.copy(cTmp).multiplyScalar(1e6);
+  const launching = cruiseT < rec.injectT;
+  // Height above the pad (the journey's first sample), not above the reference sphere.
+  const altM = Math.max(0, (cPos.length() - Math.hypot(rec.r[0], rec.r[1], rec.r[2]) * KM) * 1000);
+  if (launching) {
+    groundRelativeDir(cPos, toScene(st.v, lvVel), lvDir);
+    launchView.update({ posKm: cPos, velDir: lvDir, altitudeM: altM, tSinceLiftoff: sinceLiftoff(cruiseT), burning: st.burning, earthRotationRad: earthMesh.rotation.y });
+    // Near the pad "up" on screen is the local vertical, so the rocket stands upright; it eases to
+    // celestial north, the journey view's own up, as the camera draws back.
+    const wUp = Math.min(1, Math.max(0, (altM - 20e3) / 180e3));
+    cCamera.up.copy(cPos).normalize().lerp(Y, wUp * wUp * (3 - 2 * wUp)).normalize();
+  } else {
+    launchView.group.visible = false;
+    cCamera.up.copy(Y);
+  }
+  syncOrbitUp();
+  // The dot stands in for the craft only when the rocket itself is too far away to see.
+  const rocketSeen = launching && launchView.rocket.visible && cCamera.position.distanceTo(cControls.target) < 300;
+  craft.visible = !rocketSeen;
+  craftGlow.visible = st.burning && !rocketSeen;
+  eqAxisToScene(eclToEq(sunDirEcl(jd), rec.epochJD), cSunDir);
+  cSun.position.copy(cSunDir).multiplyScalar(1e6);
+  earth.update({ sunDir: cSunDir, rotationY: earthMesh.rotation.y, timeS: cruiseT });
 
   geoPath!.flown.geometry.setDrawRange(0, Math.min(st.index + 2, geoPath!.count));
   lunPath!.flown.geometry.setDrawRange(0, Math.max(0, Math.min(st.index + 2 - split, lunPath!.count)));
@@ -258,7 +282,11 @@ function placeCruise(dt: number): void {
   const body: CruiseBody = moonRange < SOI ? 'moon' : 'earth';
   const r = body === 'moon' ? rMoon : st.r, vRel = body === 'moon' ? sub(st.v, mv) : st.v;
   const orbit = orbitAbout(r, vRel, body);
-  cruiseNow = { body, alt: norm(r) - (body === 'moon' ? R_MOON : RE), speed: norm(vRel), orbit, mass: st.mass, burning: st.burning, moonRange };
+  // During the launch the height is above the pad: the reference sphere stands about a kilometre
+  // above Sriharikota, which read as a negative altitude on the pad.
+  cruiseNow = { body, alt: launching ? altM : norm(r) - (body === 'moon' ? R_MOON : RE),
+    // Likewise speed over the ground while climbing (0 on the pad, not the 450 m/s the Earth's spin gives it).
+    speed: launching ? Math.hypot(st.v[0] + 7.2921159e-5 * st.r[1], st.v[1] - 7.2921159e-5 * st.r[0], st.v[2]) : norm(vRel), orbit, mass: st.mass, burning: st.burning, moonRange };
 
   // Camera: stay with the rocket while it climbs, then follow the body being orbited and, until
   // the user takes over, keep the whole orbit in view.
@@ -267,6 +295,20 @@ function placeCruise(dt: number): void {
   if (focus === 'earth') cFocus.set(0, 0, 0); else if (focus === 'moon') cFocus.copy(cMoon); else cFocus.copy(cPos);
   cCamera.position.add(cTmp.copy(cFocus).sub(cControls.target));
   cControls.target.copy(cFocus);
+  if (focus === 'craft') cControls.minDistance = launching ? 0.05 : 300;
+  if (focus === 'craft' && launching) {
+    // Beside the rocket on the pad, drawing back as it climbs until the whole orbit is in view.
+    // A zoom by the viewer is kept as a factor on that distance, so a tap or a drag does not
+    // freeze the camera beside a rocket that is leaving.
+    const off = cTmp.copy(cCamera.position).sub(cFocus);
+    let now = off.length();
+    if (now < 1e-6) { off.copy(CAM_DIR); now = 1; launchDist = 0; }
+    // Whatever the viewer did to the distance since it was last set is folded into the factor.
+    if (launchDist > 0) launchZoom = Math.min(60, Math.max(0.15, (launchZoom * now) / launchDist));
+    // Stay close through the first kilometres (the rocket is still readable), then open out as the module intends.
+    launchDist = launchCameraDistanceKm((altM * altM) / (altM + 15000)) * launchZoom;
+    cCamera.position.copy(cFocus).addScaledVector(off.multiplyScalar(1 / now), launchDist);
+  } else { launchDist = 0; launchZoom = 1; }
   if (!userZoomed && focus !== 'craft') {
     const far = Number.isFinite(orbit.apo) ? orbit.apo : 4e8;
     const want = focus === 'moon' ? Math.max(9000, Math.min(60000, 2.7 * (far * KM + R_MOON * KM))) : Math.max(60000, Math.min(1.15e6, 2.7 * (Math.min(far, 4.2e8) * KM + RE * KM)));
@@ -280,13 +322,29 @@ function placeCruise(dt: number): void {
     }
   }
 }
+/** Distance the launch camera was last put at, km; 0 while it is not in charge. */
+let launchDist = 0;
+/** The viewer's zoom during the launch, as a factor on the automatic distance. */
+let launchZoom = 1;
+/**
+ * OrbitControls fixes its orbit axis from the camera's up vector when it is built. The launch view
+ * turns that vector to the local vertical, so the controls are told, or a drag would swing the
+ * camera about celestial north while the picture is drawn upright to the pad.
+ */
+function syncOrbitUp(): void {
+  const c = cControls as unknown as { _quat?: THREE.Quaternion; _quatInverse?: THREE.Quaternion };
+  if (!c._quat || !c._quatInverse) return; // a three.js that keeps them elsewhere: orbiting stays about north
+  c._quat.setFromUnitVectors(cCamera.up, Y);
+  c._quatInverse.copy(c._quat).invert();
+}
 const CAM_EASE = 2.45; // per second; 1 - exp(-2.45 / 60) ≈ 0.04
 const CAM_DIR = new THREE.Vector3(0.25, 0.55, 0.8).normalize();
 const ORIGIN = new THREE.Vector3();
 
 function setFocus(f: CruiseBody | 'craft', auto: boolean): void {
   focus = f; focusAuto = auto; userZoomed = false;
-  cControls.minDistance = f === 'earth' ? 9000 : f === 'moon' ? 2600 : 300;
+  launchDist = 0; launchZoom = 1; // the jump below is not a zoom by the viewer
+  cControls.minDistance = f === 'earth' ? 9000 : f === 'moon' ? 2600 : cruiseT < rec.injectT ? 0.05 : 300;
   const off = new THREE.Vector3(0.25, 0.55, 0.8);
   if (f === 'moon' && cruiseNow && cruiseNow.body === 'moon') {
     // Look along the orbit normal, tipped a little, so the polar orbit is seen open.
@@ -295,8 +353,18 @@ function setFocus(f: CruiseBody | 'craft', auto: boolean): void {
   if (f === 'craft') {
     // Stand outside the body being orbited, looking back at it, so it never hides the craft.
     off.copy(cPos).sub(cruiseNow?.body === 'moon' ? cMoon : ORIGIN).normalize().addScaledVector(CAM_DIR, 0.45);
+    if (cruiseT < rec.injectT) {
+      // On the pad: stand off to one side, a little above the ground, so the rocket is seen in profile.
+      const up = cPos.clone().normalize(), side = new THREE.Vector3().crossVectors(up, new THREE.Vector3(0, 1, 0));
+      if (side.lengthSq() > 1e-9) {
+        // Quartering view: the umbilical tower stands due east of the rocket, so a camera on the
+        // east-west line would hide it behind the rocket.
+        const north = new THREE.Vector3().crossVectors(side.normalize(), up).normalize();
+        off.copy(side).multiplyScalar(0.72).addScaledVector(north, -0.7).addScaledVector(up, 0.16);
+      }
+    }
   }
-  const d = f === 'earth' ? 120000 : f === 'moon' ? 40000 : cruiseT < rec.injectT ? 3500 : 6000;
+  const d = f === 'earth' ? 120000 : f === 'moon' ? 40000 : cruiseT < rec.injectT ? launchCameraDistanceKm(0) : 6000;
   const target = f === 'earth' ? new THREE.Vector3() : f === 'moon' ? cMoon.clone() : cPos.clone();
   cControls.target.copy(target);
   cCamera.position.copy(target).addScaledVector(off.normalize(), d);
@@ -360,7 +428,7 @@ function updateCruiseHud(): void {
     setText(h.next.value, `${next.label} in ${span(Math.max(0, next.t - (next.burn ?? 0) - cruiseT))}`);
     if (h.next.tr.parentNode !== h.table) h.table.insertBefore(h.next.tr, h.playback.tr);
   } else if (h.next.tr.parentNode) h.next.tr.remove();
-  setText(h.playback.value, !cruisePlaying ? 'Paused' : launching ? `×${LAUNCH_WARP} (launch)` : n.burning ? `×${BURN_WARP} (burn)` : CRUISE_WARPS.find((w) => w[0] === cruiseWarp)?.[1] ?? '');
+  setText(h.playback.value, !cruisePlaying ? 'Paused' : launching ? `×${Math.round(launchWarp(sinceLiftoff(cruiseT), LAUNCH_WARP))} (launch)` : n.burning ? `×${BURN_WARP} (burn)` : CRUISE_WARPS.find((w) => w[0] === cruiseWarp)?.[1] ?? '');
   const scrub = scrubEl;
   if (scrub && document.activeElement !== scrub) {
     const v = String(Math.round((1000 * (cruiseT - rec.t[0])) / (rec.handoff.t - rec.t[0])));
@@ -400,6 +468,7 @@ function startMission(): void {
   cruiseT = rec.t[0]; cruisePlaying = true; shownCruiseEvents = 0; resultShown = false;
   logEl.textContent = '';
   resultEl.style.display = 'none';
+  endFlyIn();
   dControls.enabled = false; cControls.enabled = true;
   cruiseNow = null;
   setFocus('earth', true);
@@ -423,91 +492,16 @@ dControls.enabled = false;
 
 /** Everything fixed to the Moon. Moved and turned every frame; see the header. */
 const world = new THREE.Group();
-scene.add(world, starField(1e7));
+scene.add(world, createStarfield(1e7));
 scene.add(new THREE.AmbientLight(0x8fa4c8, 0.16));
 const sun = new THREE.DirectionalLight(0xfff2dc, 3.0);
 world.add(sun, sun.target);
+const dust = createLandingDust(); // ground-level dust under the lander; positioned in place()
+world.add(dust.points);
 const SUN_DIR = new THREE.Vector3(0.62, 0.24, 0.75).normalize(); // site frame; set from the date in buildWorld
 
 // ---------------------------------------------------------------- Vikram (body +Y is the thrust axis)
-interface LanderModel { group: THREE.Group; plumes: THREE.Mesh[]; rover: THREE.Group; ramp: THREE.Mesh }
-function buildVikram(cgh: number, foot: number): LanderModel {
-  // The contact model has its feet on the body X and Z axes; the box is built with legs at its
-  // corners and then turned 45 degrees so the drawn feet are the ones that touch the ground.
-  const outer = new THREE.Group(), group = new THREE.Group();
-  group.rotation.y = Math.PI / 4;
-  outer.add(group);
-  const gold = new THREE.MeshStandardMaterial({ color: 0xc9a14a, roughness: 0.5, metalness: 0.45 });
-  const grey = new THREE.MeshStandardMaterial({ color: 0x9aa3ad, roughness: 0.6, metalness: 0.3 });
-  const dark = new THREE.MeshStandardMaterial({ color: 0x2b2f36, roughness: 0.7, side: THREE.DoubleSide });
-  const cell = new THREE.MeshStandardMaterial({ color: 0x1b2a55, roughness: 0.35, metalness: 0.6 });
-  // Box body about 2 m square, wrapped in gold foil, solar cells on three faces.
-  const body = new THREE.Mesh(new THREE.BoxGeometry(2.0, 1.15, 2.0), gold);
-  body.position.y = 0.2;
-  group.add(body);
-  for (const [x, z, ry] of [[0, 1.01, 0], [0, -1.01, Math.PI], [-1.01, 0, -Math.PI / 2]] as const) {
-    const p = new THREE.Mesh(new THREE.PlaneGeometry(1.7, 0.95), cell);
-    p.position.set(x, 0.2, z);
-    p.rotation.y = ry;
-    group.add(p);
-  }
-  const dish = new THREE.Mesh(new THREE.CylinderGeometry(0.32, 0.12, 0.12, 20), grey);
-  dish.position.set(-0.45, 0.86, -0.45);
-  const mast = new THREE.Mesh(new THREE.CylinderGeometry(0.03, 0.03, 0.55, 6), grey);
-  mast.position.set(0.6, 1.05, 0.6);
-  group.add(dish, mast);
-  const plumes: THREE.Mesh[] = [];
-  const plumeGeo = new THREE.ConeGeometry(0.34, 1, 16, 1, true);
-  plumeGeo.translate(0, -0.5, 0); // tip at the nozzle
-  plumeGeo.rotateX(Math.PI);
-  plumeGeo.translate(0, -1, 0);
-  const plumeMat = new THREE.MeshBasicMaterial({ color: 0xbfd8ff, transparent: true, opacity: 0.5, blending: THREE.AdditiveBlending, depthWrite: false, side: THREE.DoubleSide });
-  for (const [x, z] of [[0.5, 0.5], [-0.5, 0.5], [0.5, -0.5], [-0.5, -0.5]]) {
-    // Four 800 N engines at the corners of the base.
-    const bell = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.2, 0.34, 14, 1, true), dark);
-    bell.position.set(x, -0.54, z);
-    const plume = new THREE.Mesh(plumeGeo, plumeMat);
-    plume.position.set(x, -0.72, z);
-    plume.visible = false;
-    group.add(bell, plume);
-    plumes.push(plume);
-  }
-  for (let k = 0; k < 4; k++) {
-    // Feet sit on a circle of radius `foot`, `cgh` below the centre of gravity, like the contact model.
-    const a = (k * Math.PI) / 2 + Math.PI / 4, c = Math.cos(a), s = Math.sin(a);
-    const pad = new THREE.Vector3(c * foot, -cgh, s * foot), hip = new THREE.Vector3(c * 1.3, 0.1, s * 1.3), knee = new THREE.Vector3(c * 1.2, -0.35, s * 1.2);
-    for (const from of [hip, knee]) {
-      const leg = new THREE.Mesh(new THREE.CylinderGeometry(0.045, 0.045, from.distanceTo(pad), 6), grey);
-      leg.position.copy(from).add(pad).multiplyScalar(0.5);
-      leg.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), pad.clone().sub(from).normalize());
-      group.add(leg);
-    }
-    const sole = new THREE.Mesh(new THREE.CylinderGeometry(0.24, 0.24, 0.06, 12), grey);
-    sole.position.copy(pad).setY(pad.y + 0.03);
-    group.add(sole);
-  }
-  // Pragyan and its ramp, on the +X face; both stay stowed until touchdown.
-  const ramp = new THREE.Mesh(new THREE.BoxGeometry(1.9, 0.04, 0.9), grey);
-  ramp.geometry.translate(0.95, 0, 0);
-  ramp.position.set(1.0, -0.36, 0);
-  ramp.rotation.z = Math.PI / 2;
-  const rover = new THREE.Group();
-  const chassis = new THREE.Mesh(new THREE.BoxGeometry(0.9, 0.22, 0.6), gold);
-  chassis.position.y = 0.24;
-  const panel = new THREE.Mesh(new THREE.PlaneGeometry(0.85, 0.6), cell);
-  panel.position.set(0, 0.5, -0.32);
-  panel.rotation.x = -0.25;
-  rover.add(chassis, panel);
-  for (const wx of [-0.36, 0, 0.36]) for (const wz of [-0.36, 0.36]) {
-    const w = new THREE.Mesh(new THREE.CylinderGeometry(0.13, 0.13, 0.08, 12), dark);
-    w.rotation.x = Math.PI / 2;
-    w.position.set(wx, 0.13, wz);
-    rover.add(w);
-  }
-  rover.visible = false;
-  group.add(ramp, rover);
-  return { group: outer, plumes, rover, ramp };
-}
+// buildVikram, LanderModel and plumeFlicker live in ./vikram (a more faithful Chandrayaan-3 lander and Pragyan).
 let lander: LanderModel | null = null;
 
 // ---------------------------------------------------------------- terrain meshes
@@ -666,8 +660,65 @@ function prepareDescent(): void {
   descentReady = true;
 }
 
-/** The journey's last state is the lander's first: carry on flying it live. Same clock, same log. */
-function engageDescent(): void {
+// ---------------------------------------------------------------- hand-off: one unbroken camera move
+// The journey view (kilometres, Earth-centred) and the descent view (metres, lander-centred) are two
+// scenes, but they show the same Moon from the same place. At the hand-off the descent camera starts
+// exactly where the journey camera stood, looking the same way, and flies down to the lander.
+const FLY_END = new THREE.Vector3(13, 5, 13);
+const FLY_MAX = 8e6; // metres from the lander: inside the descent star field and far plane
+interface FlyIn extends FlyInStart { t: number; t0: number }
+let flyIn: FlyIn | null = null;
+const flyPose: FlyInPose = { position: new THREE.Vector3(), up: new THREE.Vector3(), lookAt: new THREE.Vector3(), done: false };
+
+/** A journey-scene offset (kilometres, equatorial) as the same vector in the descent view (metres). */
+function journeyToDescent(v: THREE.Vector3, out: THREE.Vector3): THREE.Vector3 {
+  const eq: V3 = [v.x * 1000, -v.z * 1000, v.y * 1000]; // inverse of toScene
+  const J = rec.epochJD;
+  const ecl = [dot(eq, eclToEq([1, 0, 0], J)), dot(eq, eclToEq([0, 1, 0], J)), dot(eq, eclToEq([0, 0, 1], J))];
+  return toSite(ecl, out).applyQuaternion(qView);
+}
+
+/** Put the descent camera where the journey camera is and set the fly-in going. */
+function startFlyIn(): void {
+  place(0); // the Moon under the lander, as the descent view draws it
+  const pos = journeyToDescent(cTmp.copy(cCamera.position).sub(cPos), new THREE.Vector3());
+  const target = journeyToDescent(cTmp.copy(cControls.target).sub(cPos), new THREE.Vector3());
+  const up = journeyToDescent(cTmp.copy(cCamera.up), new THREE.Vector3()).normalize();
+  const start = flyInStart(pos, target, up, cCamera.fov, camera.fov, FLY_MAX);
+  if (!start) return; // nothing sensible to start from: plain cut
+  flyIn = { t: 0, t0: performance.now(), ...start };
+  dControls.enabled = false;
+  stepFlyIn(0);
+}
+
+/** Advance the fly-in by `dt` real seconds: distance closes geometrically, so the approach reads at every scale. */
+function stepFlyIn(_dt: number): void {
+  const f = flyIn!;
+  // Wall clock, not summed frame times: frame time is capped at 0.1 s for the simulation, so on a
+  // slow device a five-second move would otherwise take far longer.
+  f.t = (performance.now() - f.t0) / 1000;
+  const p = flyInPose(f, FLY_END, f.t, flyPose);
+  camera.position.copy(p.position);
+  camera.up.copy(p.up);
+  camera.lookAt(p.lookAt);
+  if (p.done) endFlyIn();
+}
+
+/** Hand the descent camera to the viewer, wherever the fly-in had got to. */
+function endFlyIn(): void {
+  if (!flyIn) return;
+  flyIn = null;
+  camera.up.copy(Y);
+  dControls.target.set(0, 0, 0);
+  dControls.enabled = mode === 'descent';
+}
+
+/**
+ * The journey's last state is the lander's first: carry on flying it live. Same clock, same log.
+ * `continuous` is set when the journey view was on screen the frame before: the camera then flies
+ * down from where it stood instead of cutting.
+ */
+function engageDescent(continuous = false): void {
   // Nothing held on the controls before now carries into the descent.
   deck.release();
   descentReady = false;
@@ -681,9 +732,11 @@ function engageDescent(): void {
   resultEl.style.display = 'none';
   cControls.enabled = false; dControls.enabled = true;
   dControls.target.set(0, 0, 0);
-  camera.position.set(13, 5, 13);
+  endFlyIn();
+  camera.position.copy(FLY_END);
   lastPhase = '';
-  fadeIn();
+  if (continuous) startFlyIn();
+  if (!flyIn) fadeIn();
   refreshDock();
   syncDeck();
 }
@@ -741,12 +794,16 @@ function place(dt: number): void {
   L.group.quaternion.copy(qView).multiply(qBody);
 
   const firing = sim.engine && sim.thr > 0;
-  for (const p of L.plumes) {
+  for (const [i, p] of L.plumes.entries()) {
     p.visible = firing;
-    if (firing) p.scale.set(1, 1.2 + 4.5 * sim.thr * (0.9 + 0.2 * Math.random()), 1);
+    if (firing) p.scale.set(1, 1.2 + 4.5 * sim.thr * plumeFlicker(sim.t, i), 1);
   }
   sun.position.copy(vPos).addScaledVector(SUN_DIR, 1000);
   sun.target.position.copy(vPos);
+  // Dust sits on the ground straight below the lander. `world` is the site frame, where the lander is at vPos.
+  const tel = sim.telemetry(), agl = tel.agl ?? tel.alt; // same height source as updateHud
+  dust.points.position.set(vPos.x, vPos.y - (Number.isFinite(agl) ? agl : 0), vPos.z);
+  dust.update(agl, sim.engine ? sim.thr : 0, dt);
 
   const [tx, ty] = sim.tgt;
   sitePoint(tx, ty, sim.terrain!.height(tx, ty) + 0.6, targetRing.position);
@@ -931,6 +988,8 @@ function refreshDock(): void {
   if (mode === 'cruise') {
     button(cruisePlaying ? 'Pause' : 'Play', false, () => { cruisePlaying = !cruisePlaying; });
     for (const [w, label] of CRUISE_WARPS) button(label, cruiseWarp === w, () => { cruiseWarp = w; cruisePlaying = true; }, 'Playback speed (slows while an engine fires)');
+    // The landing is the part flown by hand: one tap gets there, instead of a Next burn for every burn.
+    button('Fly the landing', false, () => { cruiseT = rec.handoff.t - 60; cruisePlaying = true; }, 'Skip to the powered descent, which you fly yourself');
     button('Next burn', false, () => {
       const e = rec.events.find((x) => x.burn && x.t - x.burn - 90 > cruiseT + 1);
       cruiseT = e ? e.t - e.burn! - 90 : rec.handoff.t - 60;
@@ -1079,7 +1138,7 @@ function deckState(): DeckState {
     engineDisabled: locked || sim.prop <= 0,
     steerDisabled: locked,
     activeToggles: manual && sim.hold ? [sim.hold] : [],
-    modeText: locked ? 'Auto · deorbit burn' : manual ? 'Manual' : 'Autopilot',
+    modeText: locked ? 'Locked · deorbit burn' : manual ? 'Manual' : 'Autopilot',
     manual,
     readouts: [
       t.toPDI !== null
@@ -1142,7 +1201,7 @@ function withBusy(text: string, work: () => void): void {
 /** The journey has reached its last state: the lander takes over from there. */
 function beginDescent(): void {
   if (mode === 'descent' || working) return; // never leave the journey for work that would be ignored
-  if (descentReady) { engageDescent(); return; }
+  if (descentReady) { engageDescent(true); return; }
   // The lander could not be made ready ahead of time: build it now.
   mode = 'descent'; // stops the journey clock while the terrain is generated
   sim = undefined as unknown as LanderSim;
@@ -1163,13 +1222,15 @@ function frame(now: number): void {
   if (!started) return;
   const hudDue = now - lastHud > 90;
   if (mode === 'cruise') {
-    if (cruisePlaying) cruiseT += dt * Math.min(cruiseWarp, cruiseT < rec.injectT ? LAUNCH_WARP : cruiseNow?.burning ? BURN_WARP : Infinity);
+    if (cruisePlaying) cruiseT += dt * Math.min(cruiseWarp, cruiseT < rec.injectT ? launchWarp(sinceLiftoff(cruiseT), LAUNCH_WARP) : cruiseNow?.burning ? BURN_WARP : Infinity);
     if (cruiseT >= rec.handoff.t) { cruiseT = rec.handoff.t; placeCruise(dt); beginDescent(); return; }
     placeCruise(dt);
     cControls.update();
-    cCamera.near = Math.max(20, cCamera.position.distanceTo(cControls.target) * 0.01);
+    cCamera.near = Math.max(0.002, cCamera.position.distanceTo(cControls.target) * 0.01); // metres-close on the pad, as before from 2000 km out
     cCamera.updateProjectionMatrix();
     if (hudDue) { lastHud = now; updateCruiseHud(); }
+    cStars.position.copy(cCamera.position); // the sky stays out of reach of the far plane at any zoom
+    sunGlare.update(cSunDir, cCamera.position, 3e6, RE * KM);
     renderer.render(cScene, cCamera);
     return;
   }
@@ -1183,7 +1244,7 @@ function frame(now: number): void {
   }
   syncDeck();
   place(dt);
-  dControls.update();
+  if (flyIn) stepFlyIn(dt); else dControls.update();
   // Keep the near plane tight when close so the lander does not clip, loose when far for depth precision.
   tmp.copy(camera.position);
   camera.near = Math.max(0.3, tmp.length() * 0.02);
@@ -1198,6 +1259,9 @@ busy.style.display = 'block';
 runCruise((text) => { busy.textContent = text; })
   .then((r) => {
     rec = r;
+    // The pad stands about a kilometre below the reference sphere. Keep the globe just under the
+    // pad's ground plane, so the launch ground is never inside the Earth.
+    earth.group.scale.setScalar(Math.min(1, (Math.hypot(rec.r[0], rec.r[1], rec.r[2]) * KM - 0.6) / (RE * KM)));
     eph = createMoonEphemeris(rec.epochJD);
     buildCruiseScene();
     busy.textContent = 'Preparing the landing site…';
@@ -1223,4 +1287,6 @@ if (import.meta.env.DEV) (window as unknown as { astraLanding: unknown }).astraL
   mode: () => mode,
   cruiseTime: (t?: number) => { if (t !== undefined) cruiseT = t; return cruiseT; },
   descend: () => { cruiseT = rec.handoff.t; },
+  launchView: () => launchView,
+  journeyCamera: () => ({ camera: cCamera, target: cControls.target }),
 };

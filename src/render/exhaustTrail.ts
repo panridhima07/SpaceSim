@@ -5,14 +5,33 @@
 // scrubbing backwards and forwards shows the same smoke. Puff positions are Earth-fixed (they drift
 // slowly east with the wind) and stored relative to the first sample for float precision.
 //
+// Every puff is a pure function of (birth time, birth position, current time, per-puff hash): its
+// size, drift and opacity follow its age, so the picture depends on the time only, never on how it
+// was reached or at what frame rate. Altitude thins the smoke smoothly (pressure ratio): dense and
+// slowly widening near the ground, faint, wide and short-lived by 30 to 40 km, gone by 80 km.
+// The propellant (solid vs liquid, optional third argument of setRecord) sets density and lifetime.
+// Each puff has an opacity in the per-instance attribute aAlpha. When there are more puffs than
+// instances, old puffs are thinned out (deterministically) instead of cutting the tail or the head.
+//
 // Rendering: each puff is a camera-facing quad (billboard) shaded by a small procedural shader that
 // gives a soft round falloff, a lumpy fbm density and a fake sun-side light. No textures are needed.
 
 import * as THREE from 'three';
 import type { FlightRecord } from '../mission/record';
+import { pressureRatio } from './launcherPlume';
 
 const TRAIL_LIFE_S = 75;
-const MAX_ALT_M = 32_000;
+/** Longest any puff can live (solid, sea level, +10% jitter); samples older than this are skipped. */
+const LIFE_MAX_S = 110;
+/** Density fades smoothly to nothing between these altitudes (m). */
+const ALT_FADE_START_M = 55_000;
+const ALT_FADE_END_M = 80_000;
+/** Exponent of the pressure ratio in the opacity: pr^0.45 = exp(-alt / 17.8 km). */
+const DENSITY_EXP = 0.45;
+/** Density, life and size multipliers: unknown propellant keeps the original look. */
+const CHAR_NEUTRAL = { dens: 1, life: 1, size: 1 };
+const CHAR_SOLID = { dens: 1, life: 1.3, size: 1.15 };
+const CHAR_LIQUID = { dens: 0.3, life: 0.45, size: 0.8 };
 const GROUND_CLOUD_S = 7;
 const GROUND_LIFE_S = 60;
 /** Soft edges look smaller than hard spheres of the same size, so the quads are drawn a bit larger. */
@@ -23,7 +42,11 @@ export interface ExhaustTrail {
   trail: THREE.InstancedMesh;
   /** Add to the pad group (pad-local frame: +X east, +Y up, +Z south). */
   groundCloud: THREE.InstancedMesh;
-  setRecord(record: FlightRecord, vehicleRadius: number): void;
+  /**
+   * `solidStages` (optional, one flag per vehicle stage, same index as FlightSample.stage) tells solid
+   * from liquid stages; without it every stage keeps the neutral look.
+   */
+  setRecord(record: FlightRecord, vehicleRadius: number, solidStages?: boolean[]): void;
   /**
    * Rebuild the smoke for mission time t. `sunLit` is 0..1 (night..day). `sunDirWorld` is an optional
    * world-space unit vector pointing from the scene toward the sun, used for the sun-side highlight.
@@ -42,7 +65,9 @@ const PUFF_VERT = /* glsl */ `
 #include <fog_pars_vertex>
 #include <logdepthbuf_pars_vertex>
 
+attribute float aAlpha;
 uniform vec3 uSunDir;
+varying float vAlpha;
 varying vec2 vLocal;
 varying float vSeed;
 varying vec3 vSunS;
@@ -77,6 +102,7 @@ void main() {
   vSunS = vec3(dot(sd, camRight), dot(sd, camUp), dot(sd, toCam));
 
   vLocal = r;
+  vAlpha = aAlpha;
   vSeed = seed;
   #include <logdepthbuf_vertex>
   #include <fog_vertex>
@@ -89,6 +115,7 @@ const PUFF_FRAG = /* glsl */ `
 #include <logdepthbuf_pars_fragment>
 
 uniform float uSunLit;
+varying float vAlpha;
 varying vec2 vLocal;
 varying float vSeed;
 varying vec3 vSunS;
@@ -129,7 +156,7 @@ void main() {
   // Lumpy cauliflower density, different for every sprite.
   float n = fbm(vLocal * 1.7 + vec2(vSeed * 31.0, vSeed * 17.0));
   float dens = clamp(mask * (0.85 + 0.6 * (n - 0.5)), 0.0, 1.0);
-  float alpha = min(1.0, dens * 0.85);
+  float alpha = min(1.0, dens * 0.85) * vAlpha;
   if (alpha < 0.003) discard;
 
   // Fake sphere normal in the billboard frame; the sun-facing side is brighter.
@@ -149,9 +176,27 @@ void main() {
 }
 `;
 
+
+function smooth(a: number, b: number, x: number): number {
+  const u = Math.max(0, Math.min(1, (x - a) / (b - a)));
+  return u * u * (3 - 2 * u);
+}
+
 export function buildExhaustTrail(maxPuffs = 700): ExhaustTrail {
-  // Unit quad, billboarded and shaded per instance by the puff shader.
-  const geo = new THREE.PlaneGeometry(2, 2);
+  // Unit quads, billboarded and shaded per instance by the puff shader. Each mesh has its own
+  // geometry because the per-instance opacity attribute (aAlpha) lives on the geometry.
+  const groundMax = 320;
+  const makeGeo = (n: number, alpha: number): THREE.PlaneGeometry => {
+    const g = new THREE.PlaneGeometry(2, 2);
+    const a = new Float32Array(n);
+    if (alpha !== 0) a.fill(alpha);
+    const attr = new THREE.InstancedBufferAttribute(a, 1);
+    attr.setUsage(THREE.DynamicDrawUsage);
+    g.setAttribute('aAlpha', attr);
+    return g;
+  };
+  const trailGeo = makeGeo(maxPuffs, 0);
+  const groundGeo = makeGeo(groundMax, 1);
   const mat = new THREE.ShaderMaterial({
     vertexShader: PUFF_VERT,
     fragmentShader: PUFF_FRAG,
@@ -167,17 +212,18 @@ export function buildExhaustTrail(maxPuffs = 700): ExhaustTrail {
     depthWrite: false,
     side: THREE.DoubleSide,
   });
-  const trail = new THREE.InstancedMesh(geo, mat, maxPuffs);
+  const trail = new THREE.InstancedMesh(trailGeo, mat, maxPuffs);
   trail.name = 'exhaust-trail';
   trail.frustumCulled = false;
   trail.count = 0;
   trail.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-  const groundMax = 320;
-  const groundCloud = new THREE.InstancedMesh(geo, mat, groundMax);
+  const groundCloud = new THREE.InstancedMesh(groundGeo, mat, groundMax);
   groundCloud.name = 'exhaust-ground-cloud';
   groundCloud.frustumCulled = false;
   groundCloud.count = 0;
   groundCloud.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
+  const alphaAttr = trailGeo.getAttribute('aAlpha') as THREE.InstancedBufferAttribute;
+  const alphaArr = alphaAttr.array as Float32Array;
 
   let rec: FlightRecord | null = null;
   let radius = 2;
@@ -186,6 +232,10 @@ export function buildExhaustTrail(maxPuffs = 700): ExhaustTrail {
   let times: Float64Array = new Float64Array(0);
   let firing: Uint8Array = new Uint8Array(0);
   let alts: Float64Array = new Float64Array(0);
+  /** 0..1 throttle per sample (1 when the record has none). */
+  let thrs: Float32Array = new Float32Array(0);
+  /** 0 liquid .. 1 solid per sample; -1 when the propellant is unknown (neutral look). */
+  let solidK: Float32Array = new Float32Array(0);
   const east = new THREE.Vector3();
   const up = new THREE.Vector3();
   const m = new THREE.Matrix4();
@@ -196,15 +246,17 @@ export function buildExhaustTrail(maxPuffs = 700): ExhaustTrail {
   /** Record time the engines light; the ground cloud starts then, while the vehicle is still held. */
   let ignitionT = 0;
 
-  function setRecord(record: FlightRecord, vehicleRadius: number): void {
+  function setRecord(record: FlightRecord, vehicleRadius: number, solidStages?: boolean[]): void {
     rec = record;
-    radius = vehicleRadius;
+    radius = Number.isFinite(vehicleRadius) ? vehicleRadius : 2;
     lastT = NaN;
     const n = record.samples.length;
     fixed = new Float64Array(n * 3);
     times = new Float64Array(n);
     firing = new Uint8Array(n);
     alts = new Float64Array(n);
+    thrs = new Float32Array(n);
+    solidK = new Float32Array(n);
     ignitionT = Math.min(0, record.samples.find((s) => s.thrust > 0)?.t ?? 0);
     if (n === 0) return;
     const a0 = record.earth?.angleAtLiftoff ?? 0;
@@ -225,73 +277,130 @@ export function buildExhaustTrail(maxPuffs = 700): ExhaustTrail {
       fixed[i * 3 + 2] = z - oz;
       times[i] = s.t;
       firing[i] = s.thrust > 0 ? 1 : 0;
-      alts[i] = s.altitude;
+      alts[i] = Number.isFinite(s.altitude) ? Math.max(0, s.altitude) : 0;
+      // Throttle and solid share of what is burning, from the per-stage throttles when present.
+      let thr = 1;
+      let solid = solidStages ? (solidStages[s.stage] ? 1 : 0) : -1;
+      const st = s.stageThrottle;
+      if (st && st.length > 0) {
+        let sum = 0, mx = 0, sol = 0;
+        for (let k = 0; k < st.length; k++) {
+          const v = Number.isFinite(st[k]) ? Math.max(0, st[k]) : 0;
+          sum += v;
+          if (v > mx) mx = v;
+          if (solidStages && solidStages[k]) sol += v;
+        }
+        if (sum > 0) {
+          thr = Math.min(1, mx);
+          if (solidStages) solid = sol / sum;
+        }
+      }
+      thrs[i] = thr;
+      solidK[i] = solid;
     }
     trail.position.set(ox, oy, oz);
   }
 
-  function update(t: number, sunLit: number, sunDirWorld?: THREE.Vector3): void {
-    mat.uniforms.uSunLit.value = sunLit;
-    if (sunDirWorld) mat.uniforms.uSunDir.value.copy(sunDirWorld);
-    if (!rec || times.length === 0) {
-      trail.count = groundCloud.count = 0;
-      return;
-    }
-    if (t === lastT) return;
-    lastT = t;
+  /** Number of live puffs found by the last pass (including those not written because of the cap). */
+  let puffTotal = 0;
+  /**
+   * One pass over the puffs alive at time t, oldest first. Writes up to `cap` instances. When `thin`,
+   * old puffs are dropped by a deterministic hash test so that about `ratio` of them survive (more of
+   * the new ones, fewer of the old ones) and the newest `reserve` are always kept.
+   */
+  function puffPass(t: number, cap: number, thin: boolean, ratio: number, total: number, reserve: number): number {
     let count = 0;
+    let seq = 0;
     const n = times.length;
-    // Walk the samples that were emitted within the trail's life, oldest first.
-    let i0 = 0;
-    while (i0 < n && times[i0] < t - TRAIL_LIFE_S) i0++;
-    const cap = trail.instanceMatrix.count;
-    const emitSegment = (
-      ax: number, ay: number, az: number, bx: number, by: number, bz: number,
-      age: number, alt: number, idBase: number,
-    ): void => {
+    // First sample at or after the oldest time a puff can still be alive (binary search).
+    let lo = 0, hi = n;
+    const tmin = t - LIFE_MAX_S;
+    while (lo < hi) {
+      const mid = (lo + hi) >> 1;
+      if (times[mid] < tmin) lo = mid + 1; else hi = mid;
+    }
+    puffTotal = 0;
+    for (let i = Math.max(lo, 1); i < n && times[i - 1] <= t; i++) {
+      if (!firing[i]) continue;
+      const t0 = times[i - 1], t1 = times[i];
+      const ax = fixed[i * 3 - 3], ay = fixed[i * 3 - 2], az = fixed[i * 3 - 1];
+      const bx = fixed[i * 3], by = fixed[i * 3 + 1], bz = fixed[i * 3 + 2];
+      const a0 = alts[i - 1], a1 = alts[i];
       const seg = Math.hypot(bx - ax, by - ay, bz - az);
-      const altK = 1 + alt / 6000;
-      const size = (radius * 2.6 + 2.4 * Math.pow(age, 0.8)) * altK;
-      const k = Math.max(1, Math.min(14, Math.ceil(seg / (size * 0.55))));
-      for (let j = 0; j < k && count < cap; j++) {
+      // Spacing depends on the birth altitude only, so puffs keep their identity as time passes.
+      const k = Math.max(1, Math.min(14, Math.ceil(seg / (radius * 2.6 * (1 + a1 / 6000) * 0.55))));
+      const sk = solidK[i];
+      const neutral = sk < 0;
+      const dens = neutral ? CHAR_NEUTRAL.dens : CHAR_LIQUID.dens + (CHAR_SOLID.dens - CHAR_LIQUID.dens) * sk;
+      const lifeM = neutral ? CHAR_NEUTRAL.life : CHAR_LIQUID.life + (CHAR_SOLID.life - CHAR_LIQUID.life) * sk;
+      const sizeM = neutral ? CHAR_NEUTRAL.size : CHAR_LIQUID.size + (CHAR_SOLID.size - CHAR_LIQUID.size) * sk;
+      const thrF = 0.35 + 0.65 * thrs[i];
+      for (let j = 0; j < k; j++) {
         const f = (j + 0.5) / k;
-        const id = idBase + j;
+        const tb = t0 + (t1 - t0) * f;
+        if (tb > t) break;
+        const age = t - tb;
+        const id = i * 16 + j;
+        const alt = a0 + (a1 - a0) * f;
+        // Smooth in altitude: dense low, thin and short-lived high, nothing above ~80 km.
+        const pr = pressureRatio(alt, NaN);
+        const prH = Math.sqrt(pr);
+        const densAlt = Math.pow(pr, DENSITY_EXP) * (1 - smooth(ALT_FADE_START_M, ALT_FADE_END_M, alt));
+        const life = TRAIL_LIFE_S * (0.22 + 0.78 * prH) * lifeM * (0.9 + 0.2 * hash(id + 5));
+        const u = age / life;
+        if (!(u < 1)) continue;
+        const alpha = densAlt * dens * thrF * Math.pow(1 - u, 1.6) * (0.5 + 0.5 * Math.min(1, age * 0.8));
+        if (!(alpha >= 0.004)) continue;
+        puffTotal++;
+        if (thin) {
+          const keep = seq >= total - reserve || hash(id + 19) < ratio * (0.4 + 1.2 * (seq / total));
+          seq++;
+          if (!keep) continue;
+        }
+        if (count >= cap) continue;
+        // Widens with age, faster in thin air (a wide, dispersing trail); starts small behind the nozzles.
+        const altK = 1 + alt / 6000;
+        const disp = 1 + 1.5 * (1 - prH);
+        const size = (radius * 2.6 + 2.4 * Math.pow(age, 0.8) * disp) * altK * sizeM;
         const jitter = size * 0.45;
         // Wind: drift east, a little more higher up.
         const drift = age * (2.5 + alt / 2500);
         p.set(ax + (bx - ax) * f, ay + (by - ay) * f, az + (bz - az) * f)
           .addScaledVector(east, drift + (hash(id) - 0.5) * jitter)
           .addScaledVector(up, (hash(id + 7) - 0.5) * jitter);
-        // Puffs shrink to nothing at the end of their life (instances have no opacity).
-        const fade = 1 - Math.pow(Math.max(0, age / TRAIL_LIFE_S), 3);
-        // The newest puffs start small, right behind the nozzles.
         const young = Math.min(1, 0.45 + age * 0.6);
-        const s = size * fade * young * (0.8 + 0.4 * hash(id + 3));
+        const s = size * young * (0.8 + 0.4 * hash(id + 3));
         sc.set(s, s, s);
-        trail.setMatrixAt(count++, m.compose(p, q, sc));
+        trail.setMatrixAt(count, m.compose(p, q, sc));
+        alphaArr[count] = alpha;
+        count++;
       }
-    };
-    let last = -1;
-    for (let i = Math.max(i0, 1); i < n && times[i] <= t && count < cap; i++) {
-      last = i;
-      if (!firing[i] || alts[i] > MAX_ALT_M) continue;
-      emitSegment(
-        fixed[i * 3 - 3], fixed[i * 3 - 2], fixed[i * 3 - 1],
-        fixed[i * 3], fixed[i * 3 + 1], fixed[i * 3 + 2],
-        t - times[i], alts[i], i * 16,
-      );
     }
-    // Close the gap between the last sample and where the vehicle is now.
-    if (last >= 0 && last + 1 < n && firing[last + 1] && alts[last] <= MAX_ALT_M) {
-      const f = (t - times[last]) / Math.max(1e-6, times[last + 1] - times[last]);
-      const ax = fixed[last * 3], ay = fixed[last * 3 + 1], az = fixed[last * 3 + 2];
-      const bx = ax + (fixed[last * 3 + 3] - ax) * f;
-      const by = ay + (fixed[last * 3 + 4] - ay) * f;
-      const bz = az + (fixed[last * 3 + 5] - az) * f;
-      emitSegment(ax, ay, az, bx, by, bz, 0, alts[last], (last + 1) * 16 + 8);
+    return count;
+  }
+
+  function update(t: number, sunLit: number, sunDirWorld?: THREE.Vector3): void {
+    mat.uniforms.uSunLit.value = Number.isFinite(sunLit) ? sunLit : 1;
+    if (sunDirWorld) mat.uniforms.uSunDir.value.copy(sunDirWorld);
+    if (!rec || times.length === 0 || !Number.isFinite(t)) {
+      trail.count = groundCloud.count = 0;
+      lastT = NaN;
+      return;
+    }
+    if (t === lastT) return;
+    lastT = t;
+    const cap = trail.instanceMatrix.count;
+    let count = puffPass(t, cap, false, 1, 0, 0);
+    if (puffTotal > cap) {
+      // Too many puffs: thin the old ones out smoothly rather than dropping the head or the tail.
+      const total = puffTotal;
+      const reserve = Math.min(24, cap >> 2);
+      const ratio = (0.9 * (cap - reserve)) / total;
+      count = puffPass(t, cap, true, ratio, total, reserve);
     }
     trail.count = count;
     trail.instanceMatrix.needsUpdate = true;
+    alphaAttr.needsUpdate = true;
 
     // Ground cloud: billows out north and south along the flame trench for the first seconds.
     let g = 0;
@@ -301,7 +410,8 @@ export function buildExhaustTrail(maxPuffs = 700): ExhaustTrail {
       for (let e = 0; e < emitEnd && g < groundMax - 6; e += 0.15) {
         const age = burning - e;
         if (age > GROUND_LIFE_S) continue;
-        for (const dir of [1, -1]) {
+        for (let d = 0; d < 2; d++) {
+          const dir = d === 0 ? 1 : -1;
           for (let j = 0; j < 3; j++) {
             const id = Math.round(e * 100) * 8 + (dir > 0 ? 0 : 4) + j;
             // Rolls out of the trench exits fast, then slows and spreads sideways and up.
@@ -322,7 +432,8 @@ export function buildExhaustTrail(maxPuffs = 700): ExhaustTrail {
   function dispose(): void {
     trail.dispose();
     groundCloud.dispose();
-    geo.dispose();
+    trailGeo.dispose();
+    groundGeo.dispose();
     mat.dispose();
   }
 

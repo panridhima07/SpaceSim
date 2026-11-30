@@ -6,9 +6,12 @@ import type { FlightMarker, FlightRecord } from '../mission/record';
 import type { FlightSnapshot } from '../mission/snapshot';
 import { MISSIONS, getMission, type MissionDef } from '../mission/vehicles';
 import type { MissionCameraMode } from './missionView';
+import { onBack } from './native';
 
 export interface MissionUiCallbacks {
   onExit(): void;
+  /** Android Back with nothing open in the mission view: go to the previous screen. True when handled. Default: onExit. */
+  onBack?(): boolean;
   onMission(id: string): void;
   onFly(caseId: string): void;
   onPlayPause(): void;
@@ -683,6 +686,15 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
       setClass(outcomeBanner, 'sfb-hidden', true);
     }
   }
+
+  // Android Back: close the timeline sheet first, then leave the mission view.
+  onBack(() => {
+    if (root.classList.contains('sfb-hidden')) return false;
+    if (root.classList.contains('msn-sheet-open')) setSheet(false);
+    else if (callbacks.onBack) return callbacks.onBack();
+    else callbacks.onExit();
+    return true;
+  });
 
   return {
     setVisible(on: boolean) {

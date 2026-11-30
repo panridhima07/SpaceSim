@@ -33,7 +33,7 @@ const NO_INPUT: DeckInput = { rotate: 0, tilt: 0, throttle: 0 };
 /** A control newly pushed in a direction. Letting go, or Shift changing the rate, is not one. */
 const pushed = (now: number, before: number): boolean => now !== 0 && Math.sign(now) !== Math.sign(before);
 
-function deckState(s: PilotState, onPad: boolean): DeckState {
+function deckState(s: PilotState, onPad: boolean, toLiftoffS = 0): DeckState {
   const prograde = s.manual && s.hold === 'prograde';
   // The nose as it is; the arrow shows where it is still heading while it catches the command up.
   const nose = s.noseTiltDeg.toFixed(0), want = s.tiltDeg.toFixed(0);
@@ -47,7 +47,8 @@ function deckState(s: PilotState, onPad: boolean): DeckState {
     engineText: 'Auto',
     engineDisabled: true,
     activeToggles: prograde ? ['airflow'] : [],
-    modeText: onPad ? 'On pad' : !s.manual ? 'Autopilot' : prograde ? 'Manual · airflow' : 'Manual',
+    // The arrows are greyed out on the pad: say when they come alive.
+    modeText: onPad ? (toLiftoffS > 0.5 ? `Liftoff in ${Math.ceil(toLiftoffS)} s` : 'Liftoff') : !s.manual ? 'Autopilot' : prograde ? 'Manual · airflow' : 'Manual',
     // Clamped to the pad, steering does nothing until release.
     steerDisabled: onPad,
     manual: s.manual,
@@ -130,7 +131,8 @@ export function createPilotControls(missionRoot: HTMLElement, cb: PilotControlCa
     update(): void {
       if (!flight) return;
       const newest = flight.record.samples?.[flight.record.samples.length - 1];
-      deck.update(deckState(flight.state(), newest !== undefined && newest.t < 0));
+      const onPad = newest !== undefined && newest.t < 0;
+      deck.update(deckState(flight.state(), onPad, onPad ? -newest.t : 0));
     },
   };
 }

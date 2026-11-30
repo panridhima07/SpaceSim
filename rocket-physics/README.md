@@ -262,7 +262,7 @@ Optional fields include `fairing`, `aero` (drag table, nose lift slope, nose rad
 
 ## Validation
 
-The test suite checks the models against published or analytic reference values, and checks identities that must hold exactly. `npm test` runs 200 tests in seven files in about 30 s, and all pass.
+The test suite checks the models against published or analytic reference values, and checks identities that must hold exactly. `npm test` runs 289 tests in 14 files in about 10 s, and all pass.
 
 - `test/env.test.ts`. US Standard Atmosphere 1976 table values from sea level to 400 km. Density falls with altitude and is continuous across the 86 to 90 km blend. Gravity equals the numerical gradient of the potential. WGS-84 round trips and the ground speed at the equator. Sidereal time at J2000. Sun position at the equinox and solstice. The Moon position against Meeus example 47.a.
 - `test/orbit.test.ts`. Curtis examples 4.3 (state to elements) and 5.2 (Lambert). Elements round trips for elliptic, hyperbolic and equatorial orbits. Kepler's equation residuals. Lambert transfers. Hohmann from LEO to GEO. Bi-elliptic against Hohmann. Sun-synchronous inclination at 800 km. ISS nodal precession. The critical inclination where apsidal precession vanishes. Launch azimuth.

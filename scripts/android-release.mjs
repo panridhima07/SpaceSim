@@ -40,6 +40,8 @@ if (win && env.LOCALAPPDATA) {
 // APKs, and the app reports itself as a Play build, so it never shows the update bar, whatever
 // web content it is running. The feed is also switched off in the web build that ships inside.
 if (kind === 'bundle') env.VITE_APP_UPDATE_FEED = 'off';
+// Play builds update only through Google Play: no live web bundles either.
+if (kind === 'bundle') env.VITE_APP_BUNDLE_FEED = 'off';
 
 function run(label, cmd, args, cwd = root) {
   console.log(`\n── ${label} ──`);
@@ -54,6 +56,7 @@ function run(label, cmd, args, cwd = root) {
 
 run('typecheck + web build', process.execPath, ['scripts/build-parallel.mjs']);
 run('copy into Android project', process.execPath, ['node_modules/@capacitor/cli/bin/capacitor', 'sync', 'android']);
+run('strip internal pages from the app', process.execPath, ['scripts/strip-app-pages.mjs']);
 // cmd does not always search the current directory, so name the wrapper with an explicit path.
 const gradlew = win ? '.\\gradlew.bat' : './gradlew';
 run(

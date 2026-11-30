@@ -30,11 +30,12 @@ import {
 import {
   buildLauncherPlumes,
   disposeLauncherPlumes,
-  setPlumeTime,
   updatePlumes,
   type LauncherPlumes,
+  type PlumeUpdateState,
 } from '../render/launcherPlume';
 import { updateLauncherStaging, type SeparationState } from '../render/launcherStaging';
+import { createFireball } from '../render/fireball';
 import { buildOrbitLine, orbitPoints, type OrbitElementsInput } from '../render/orbitLine';
 import { buildExhaustTrail } from '../render/exhaustTrail';
 import { buildPadTerrain, terrainHeightAt, TERRAIN_RADIUS_M, type PadTerrain } from '../render/padTerrain';
@@ -136,13 +137,41 @@ export function vehicleToLauncherSpec(v: VehicleSpec): {
   spec: LauncherSpec;
   isSolid: boolean[];
 } {
-  const stages = v.stages.map((st) => ({
-    name: st.name,
-    length: st.length,
-    radius: st.radius,
-    engineCount: st.engineCount,
-    ...(st.parallel ? { parallel: { ...st.parallel } } : {}),
-  }));
+  // Falcon 9 first stage gets stowed grid fins and landing legs; no other vehicle does.
+  const isFalcon9 = /falcon/i.test(v.name);
+  const F9_LEG_LENGTH = 10;
+  // Propellant from the data on the stage: a thrust curve means solid; otherwise the tank names
+  // (LH2 hydrolox, UDMH/UH25/MMH/N2O4/MON hypergolic, RP-1 kerolox); else vacuum Isp over 400 s is hydrolox.
+  const stagePropellant = (st: VehicleSpec['stages'][number]) => {
+    if (st.engine.thrustCurve !== undefined) return 'solid' as const;
+    const tanks = st.tanks.map((t) => t.name).join(' ');
+    if (/\bLH2\b|hydrogen/i.test(tanks)) return 'hydrolox' as const;
+    if (/UDMH|UH25|\bMMH\b|N2O4|\bMON\b|hydrazine/i.test(tanks)) return 'hypergolic' as const;
+    if (/RP-1|kerosene/i.test(tanks)) return 'kerolox' as const;
+    if (st.engine.ispVac > 400) return 'hydrolox' as const;
+    return undefined;
+  };
+  const stages = v.stages.map((st, i) => {
+    const f9FirstStage = isFalcon9 && i === 0 && !st.parallel;
+    const propellant = stagePropellant(st);
+    return {
+      name: st.name,
+      ...(propellant ? { propellant } : {}),
+      length: st.length,
+      radius: st.radius,
+      engineCount: st.engineCount,
+      ...(st.parallel ? { parallel: { ...st.parallel } } : {}),
+      ...(f9FirstStage
+        ? {
+            gridFins: { count: 4, span: 1.5, chord: 1.2, stationFromTop: 2.0 },
+            legs: {
+              count: 4,
+              length: st.length < F9_LEG_LENGTH ? 0.6 * st.length : F9_LEG_LENGTH,
+            },
+          }
+        : {}),
+    };
+  });
   const isSolid = v.stages.map((st) => st.engine.thrustCurve !== undefined);
   return {
     spec: {
@@ -854,12 +883,8 @@ export function createMissionView(domElement: HTMLElement): MissionView {
   scene.fog = fog;
 
   // Breakup fireball at scene origin (hidden except at breakup end).
-  const fireballGeo = new THREE.SphereGeometry(1, 24, 16);
-  const fireballMat = new THREE.MeshBasicMaterial({ color: 0xff7b29, transparent: true, opacity: 0.9 });
-  const fireball = new THREE.Mesh(fireballGeo, fireballMat);
-  fireball.name = 'breakup-fireball';
-  fireball.visible = false;
-  scene.add(fireball);
+  const fireball = createFireball(12);
+  scene.add(fireball.group);
 
   let record: FlightRecord | null = null;
   let launcherSpec: LauncherSpec | null = null;
@@ -912,7 +937,7 @@ export function createMissionView(domElement: HTMLElement): MissionView {
   const Y_AXIS = new THREE.Vector3(0, 1, 0);
   const scratchTarget = new THREE.Vector3();
   const sepScratch: SeparationState = { stages: [], fairing: null };
-  const plumeScratch = { throttles: EMPTY_THROTTLES, ambientPressure: 0 };
+  const plumeScratch: PlumeUpdateState = { throttles: EMPTY_THROTTLES, ambientPressure: 0 };
   const v1 = new THREE.Vector3();
   const v2 = new THREE.Vector3();
   const v3 = new THREE.Vector3();
@@ -1238,7 +1263,7 @@ export function createMissionView(domElement: HTMLElement): MissionView {
     clearVehicle();
     record = nextRecord;
     breakupStartedAt = null;
-    fireball.visible = false;
+    fireball.update(-1);
 
     const vehicle = def.vehicle();
     const { spec, isSolid } = vehicleToLauncherSpec(vehicle);
@@ -1256,7 +1281,7 @@ export function createMissionView(domElement: HTMLElement): MissionView {
       if (o instanceof THREE.Mesh) o.castShadow = o.receiveShadow = true;
     });
     padGroup.add(launchComplex);
-    exhaust.setRecord(nextRecord, spec.stages.find((st) => !st.parallel)?.radius ?? 2);
+    exhaust.setRecord(nextRecord, spec.stages.find((st) => !st.parallel)?.radius ?? 2, isSolid);
     if (!terrain) {
       terrain = buildPadTerrain({ trees: high ? 3500 : 900 });
       padGroup.add(terrain.group);
@@ -1370,19 +1395,18 @@ export function createMissionView(domElement: HTMLElement): MissionView {
       const isBreakupEnd = record.outcome?.outcome === 'breakup' && t >= lastT - 1e-6;
       if (isBreakupEnd) {
         launcherMesh.group.visible = false;
-        fireball.visible = true;
         if (breakupStartedAt === null) breakupStartedAt = performance.now();
-        const age = Math.min(1.5, (performance.now() - breakupStartedAt) / 1000);
-        fireball.scale.setScalar(12 + 45 * (age / 1.5));
-        fireballMat.opacity = Math.max(0.25, 0.95 - 0.55 * (age / 1.5));
+        fireball.update((performance.now() - breakupStartedAt) / 1000);
       } else {
         breakupStartedAt = null;
         launcherMesh.group.visible = true;
-        fireball.visible = false;
+        fireball.update(-1);
         updateLauncherStaging(launcherMesh, launcherSpec, separationAgesInto(record, t, sepScratch));
         if (launcherPlumes) {
           plumeScratch.throttles = snap.stageThrottle ?? EMPTY_THROTTLES;
           plumeScratch.ambientPressure = snap.ambientPressure ?? 0;
+          plumeScratch.altitude = snap.altitude;
+          plumeScratch.time = t;
           updatePlumes(launcherPlumes, plumeScratch);
           for (let i = 0; i < plumeScratch.throttles.length; i++) {
             if (launcherMesh.stageGroups[i]?.visible) throttleSum += plumeScratch.throttles[i];
@@ -1557,7 +1581,6 @@ export function createMissionView(domElement: HTMLElement): MissionView {
     if (launchComplex) launchComplex.visible = camAlt < 300_000;
     // The final orbit is a map overlay: from low down it is just a stray line across the sky.
     if (orbitLine) orbitLine.visible = camAlt > 40_000;
-    setPlumeTime(performance.now() / 1000);
   }
   const v3Matrix = new THREE.Matrix4();
 
@@ -1721,8 +1744,7 @@ export function createMissionView(domElement: HTMLElement): MissionView {
     starMat.dispose();
     brightStarMat.dispose();
     dotTex.dispose();
-    fireballGeo.dispose();
-    fireballMat.dispose();
+    fireball.dispose();
     envTarget?.dispose();
   }
 

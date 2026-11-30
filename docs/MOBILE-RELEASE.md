@@ -132,11 +132,18 @@ wipes guest rockets saved on that phone. A different feed can be set at build ti
    A personal account must run a closed test with at least 12 testers for 14 days before it
    may publish to production; an organisation account does not. Check the current rule in the
    console.
-2. **Blockers in the app today** (Play rejects without these):
-   - A privacy policy at a public URL. The app has accounts and optional data sharing, so the
-     policy has to say what is stored and why. A page on the Vercel site is enough.
-   - Account deletion. Apps with sign-up must let users delete their account in the app and
-     through a web link. There is no delete option yet (`src/auth/gate.ts` only has sign out).
+2. **Store requirements** (Play rejects without these):
+   - A privacy policy at a public URL. Done: `privacy.html`, with `terms.html` and
+     `support.html`, served from the Vercel site after the next deploy.
+   - Account deletion in the app and through a web link. Done in the app: Delete account in
+     `src/auth/gate.ts` (asks the person to type DELETE). It needs
+     `supabase/migrations/0005_delete_account.sql` applied to the live project with
+     `supabase db push`; until then the button fails. `support.html` is the web route.
+   - No internal pages in the app. `scripts/strip-app-pages.mjs` removes `admin.html`,
+     `presentation.html` and admin-only chunks after `cap sync`. `npm run android:sync` and
+     `npm run android:release` run it.
+   - Listing text, Data safety and content rating answers, and a pre-submission checklist for
+     both stores are in `docs/STORE-LISTING.md`.
 3. **Create the app** in the console: name, default language, App (not game) or Game, free.
 4. **Store listing:** short and full description, the 512 px icon (`public/icon-512.png`), a
    1024 x 500 feature graphic, at least two phone screenshots.
@@ -145,12 +152,20 @@ wipes guest rockets saved on that phone. A different feed can be set at build ti
 6. **Build:** `npm run android:bundle` and upload `release/astra-<version>.aab` to Internal
    testing first. Accept Play App Signing when asked: Google keeps the real signing key and your
    `.jks` becomes the upload key. The Play build has no APK update bar (its manifest drops the
-   `REQUEST_INSTALL_PACKAGES` permission and marks the app as a Play build), but it still takes
-   web-content updates.
+   `REQUEST_INSTALL_PACKAGES` permission and marks the app as a Play build), and it takes no
+   web-content updates either (`VITE_APP_BUNDLE_FEED=off`): Play installs change only through Play.
 7. **Google sign-in:** Play re-signs the app, which does not matter for the current browser
    based OAuth flow. Nothing to change.
 8. Move Internal testing to Closed testing (the 12 testers), then apply for production. First
    review usually takes a few days. Every later upload needs a higher version.
+
+## iOS
+
+- `@capacitor/ios` is being added to the project, with an `ios/` folder from `npx cap add ios`.
+- Building it needs a Mac or a macOS CI runner (Xcode does not run on Windows).
+- Sign in with Apple is required (guideline 4.8), because the app offers Google sign-in.
+- The sign-in link back to the app needs `CFBundleURLTypes` in `ios/App/App/Info.plist` with the
+  scheme `com.astra.spaceflightbuilder`.
 
 ## Apple App Store
 
@@ -175,7 +190,8 @@ Work the iOS build still needs before it can be submitted:
   Google and email links come back to the app.
 - **Sign in with Apple.** Apple requires an equivalent privacy-preserving login next to Google
   sign-in (guideline 4.8). Supabase supports Apple as a provider.
-- **Account deletion and a privacy policy,** as for Google Play (guideline 5.1.1).
+- **Account deletion and a privacy policy,** as for Google Play (guideline 5.1.1). Both now
+  exist (see Google Play above); the deletion migration still has to be applied.
 - **Update bar off:** build with `VITE_APP_UPDATE_FEED=off`.
 
 Then in Xcode: set the team and bundle id, Product, Archive, Distribute to App Store Connect;
@@ -209,9 +225,11 @@ delete from public.admins where user_id = (select id from auth.users where email
 ```
 
 The site and the app count anonymous usage: app opens, flights, missions and imports, per device
-per day, for web and Android. Each device has a random id. No IP address, email, user id or
-rocket data is stored. Nothing is counted when the browser sends Do Not Track or Global Privacy
-Control, on localhost, or in debug builds of the app. At most 5,000 newly seen devices are
+per day, for web and Android. Counting starts only after the person answers the Data & privacy
+dialog and leaves "Count my app use anonymously" on. Guests are not counted unless they open Data
+& privacy and choose it. Each device has a random id, created only after that answer. No IP
+address, email, user id or rocket data is stored. Nothing is counted when the browser sends Do Not
+Track or Global Privacy Control, on localhost, or in debug builds of the app. At most 5,000 newly seen devices are
 counted per day. The dashboard shows 7, 30 or 90 days of opens and devices, app versions in use,
 signed-in vs guest, flights, missions, imports, all-time accounts, designs, uploads, sim runs,
 and APK downloads per GitHub release. Only accounts listed in the `admins` table can see the

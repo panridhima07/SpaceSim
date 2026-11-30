@@ -2,8 +2,8 @@
 //
 // Public figures, rounded, with sources in the comments. Anything not published is marked
 // `// assumed`. The inert (dry) masses of the stages are NOT published by ISRO; they are
-// assumed, and the PS1 and PS2 values were chosen so that the total liftoff mass matches the
-// 320 t figure ISRO gives for the vehicle. They are not manufacturer data.
+// assumed, except PS1 (30.2 t, Wikipedia), which brings the liftoff mass to the ~320 t ISRO gives.
+// Propellant loads are from ISRO's PSLV-C61 brochure (p.3).
 //
 // Stage order (index in `stages`): 0 PS1 core, 1 strap-on group lit on the pad, 2 strap-on
 // group lit in the air, 3 PS2, 4 PS3, 5 PS4.
@@ -60,16 +60,16 @@ export function pslvXL(payloadMass: number): VehicleSpec {
     name: 'PSLV-XL',
     stages: [
       {
-        // PS1: S139 solid core, lit on the pad. Propellant 138.2 t and burn 110 s (Wikipedia
+        // PS1: S139 solid core, lit on the pad. Propellant 139 t (ISRO C61 brochure) and burn 110 s (Wikipedia
         // PSLV page and PSLV-C61 article). Vacuum Isp 269 s, sea-level 237 s (same source).
         name: 'PS1 (S139)',
-        dryMass: 25000, // assumed; calibrated so liftoff mass is near 320 t
+        dryMass: 30200, // Wikipedia PSLV page: S139 motor case empty mass 30.2 t; puts liftoff mass at ISRO's ~320 t
         length: 19.0, // assumed
         radius: 1.4, // assumed (vehicle diameter 2.8 m is not confirmed)
-        tanks: [{ name: 'HTPB', kind: 'solid', propellantMass: 138200, bottom: 0.5, length: 18, radius: 1.4, flowFraction: 1 }],
+        tanks: [{ name: 'HTPB', kind: 'solid', propellantMass: 139000, bottom: 0.5, length: 18, radius: 1.4, flowFraction: 1 }],
         engine: {
           name: 'S139',
-          thrustVac: solidReferenceThrust(S139_CURVE, 138200, 269),
+          thrustVac: solidReferenceThrust(S139_CURVE, 139000, 269),
           ispVac: 269,
           ispSL: 237,
           maxGimbal: 4 * DEG, // assumed; the real core steers with a movable nozzle
@@ -133,16 +133,16 @@ export function pslvXL(payloadMass: number): VehicleSpec {
         separationDelay: 0.5, // assumed
       },
       {
-        // PS2: one Vikas engine, Earth-storable (UDMH / N2O4). Propellant 41.5 t (Wikipedia
-        // text; the infobox says 41 t and another source 42 t), thrust 803.7 kN, vacuum Isp
+        // PS2: one Vikas engine, Earth-storable (UDMH / N2O4). Propellant 41 t (ISRO C61
+        // brochure), thrust 803.7 kN, vacuum Isp
         // 293 s, burn 151 s (Wikipedia). Inert mass assumed.
         name: 'PS2 (Vikas)',
         dryMass: 7000, // assumed; calibrated so liftoff mass is near 320 t
         length: 12.8, // assumed
         radius: 1.4, // assumed
         tanks: [
-          { name: 'UDMH', propellantMass: 15385, bottom: 1.0, length: 4.0, flowFraction: 0.3707 }, // mixture split as LVM3 (assumed)
-          { name: 'N2O4', propellantMass: 26115, bottom: 5.0, length: 6.5, flowFraction: 0.6293 },
+          { name: 'UDMH', propellantMass: 15199, bottom: 1.0, length: 4.0, flowFraction: 0.3707 }, // mixture split as LVM3 (assumed)
+          { name: 'N2O4', propellantMass: 25801, bottom: 5.0, length: 6.5, flowFraction: 0.6293 },
         ],
         engine: { name: 'Vikas', thrustVac: 803.7e3, ispVac: 293, ispSL: 262, maxGimbal: 6 * DEG, gimbalRate: 15 * DEG, spoolTime: 1.5 },
         engineCount: 1,
@@ -151,18 +151,20 @@ export function pslvXL(payloadMass: number): VehicleSpec {
         rcsTorque: 3000, // assumed
       },
       {
-        // PS3: S7 solid upper stage. Propellant 7.6 t, peak 250 kN, Isp 295 s, burn 126.7 s
+        // PS3: S7 solid upper stage. Propellant 7.65 t (C61 brochure), peak 250 kN, Isp 295 s, burn 126.7 s
         // (Wikipedia PSLV page; Spaceflight101 gives an inert mass of 1.1 t).
         name: 'PS3 (S7)',
         dryMass: 1100, // Spaceflight101 inert mass for PS3
         length: 3.0, // assumed
         radius: 1.0, // assumed
-        tanks: [{ name: 'HTPB', kind: 'solid', propellantMass: 7600, bottom: 0.3, length: 2.5, radius: 0.9, flowFraction: 1 }],
-        engine: { name: 'S7', thrustVac: solidReferenceThrust(S7_CURVE, 7600, 295), ispVac: 295, maxGimbal: 0, thrustCurve: S7_CURVE },
+        tanks: [{ name: 'HTPB', kind: 'solid', propellantMass: 7650, bottom: 0.3, length: 2.5, radius: 0.9, flowFraction: 1 }],
+        engine: { name: 'S7', thrustVac: solidReferenceThrust(S7_CURVE, 7650, 295), ispVac: 295, maxGimbal: 0, thrustCurve: S7_CURVE },
         engineCount: 1,
         residualFraction: 0,
         ignitionDelay: 2.0, // assumed
-        separationDelay: 1.0, // assumed
+        // ISRO's C61 brochure has PS3 ignition at 265.54 s and separation at 493.00 s, 227.5 s apart,
+        // against a 126.7 s burn: the spent stage coasts attached for about 100 s before separation.
+        separationDelay: 101,
         rcsTorque: 300, // assumed
       },
       {
@@ -179,11 +181,11 @@ export function pslvXL(payloadMass: number): VehicleSpec {
         ],
         engine: { name: 'PS4 engine', thrustVac: 7.4e3, ispVac: 308, exitArea: 0.1, maxGimbal: 0, ignitions: 1 }, // exitArea assumed
         engineCount: 2,
-        ignitionDelay: 5, // assumed
+        ignitionDelay: 10.4, // PS4 ignition 10.4 s after PS3 separation (493.00 s to 503.40 s, C61 brochure)
         rcsTorque: 300, // assumed
       },
     ],
     payload: { mass: payloadMass, length: 1.5, radius: 1.0 }, // size assumed
-    fairing: { mass: 1500, length: 7.0, radius: 1.6 }, // 3.2 m diameter (ISRO); mass and length assumed
+    fairing: { mass: 1182, length: 8.3, radius: 1.6 }, // 3.2 m diameter (ISRO C61 brochure); mass 1182 kg and length 8.3 m from Wikipedia
   };
 }

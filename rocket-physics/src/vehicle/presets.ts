@@ -86,20 +86,23 @@ const S200_CURVE: ReadonlyArray<readonly [number, number]> = [
  * is the Chandrayaan-3 stack (3900 kg), which flew to a 170 x 36 500 km transfer orbit.
  */
 export function lvm3(payloadMass = 3900): VehicleSpec {
-  const s200Propellant = 205000;
+  const s200Propellant = 204500; // ISRO LVM3-M4 brochure p.9
   return {
     name: 'LVM3',
     stages: [
       {
         name: 'L110 core',
-        dryMass: 10000,
+        dryMass: 9000, // Wikipedia LVM3 page (9 t inert)
         length: 21.4,
         radius: 2,
         tanks: [
-          { name: 'UH25', propellantMass: 41000, bottom: 2.5, length: 7, flowFraction: 0.3707 },
-          { name: 'N2O4', propellantMass: 69500, bottom: 10.5, length: 8.5, flowFraction: 0.6293 },
+          { name: 'UH25', propellantMass: 42927, bottom: 2.5, length: 7, flowFraction: 0.3707 },
+          { name: 'N2O4', propellantMass: 72873, bottom: 10.5, length: 8.5, flowFraction: 0.6293 },
         ],
-        engine: { name: 'Vikas', thrustVac: 799e3, ispVac: 293, ispSL: 262, maxGimbal: 6 * DEG, gimbalRate: 15 * DEG, spoolTime: 1.5 },
+        // L110 propellant 115.8 t (ISRO LVM3-M4 brochure p.9), mixture split as before. 2 x 846 kN
+        // (Wikipedia infobox, 1692 kN total) burns it in about 197 s at Isp 293 s, matching the
+        // brochure's L110 ignition (108.10 s) to separation (305.56 s).
+        engine: { name: 'Vikas', thrustVac: 846e3, ispVac: 293, ispSL: 262, maxGimbal: 6 * DEG, gimbalRate: 15 * DEG, spoolTime: 1.5 },
         engineCount: 2,
         ignition: { afterLiftoff: 108 },
         separationDelay: 1,
@@ -130,8 +133,9 @@ export function lvm3(payloadMass = 3900): VehicleSpec {
         length: 13.5,
         radius: 2,
         tanks: [
-          { name: 'LOX', propellantMass: 23400, bottom: 1, length: 2.5, flowFraction: 0.8357 },
-          { name: 'LH2', propellantMass: 4600, bottom: 4.2, length: 8, flowFraction: 0.1643 },
+          // C25 propellant 28.6 t (ISRO LVM3-M4 brochure p.9), mixture split as before.
+          { name: 'LOX', propellantMass: 23901, bottom: 1, length: 2.5, flowFraction: 0.8357 },
+          { name: 'LH2', propellantMass: 4699, bottom: 4.2, length: 8, flowFraction: 0.1643 },
         ],
         engine: { name: 'CE-20', thrustVac: 186.4e3, ispVac: 442, exitArea: 1.8, maxGimbal: 4 * DEG, gimbalRate: 10 * DEG, spoolTime: 2.5, ignitions: 2 },
         engineCount: 1,

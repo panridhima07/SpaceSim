@@ -251,7 +251,8 @@ describe('Failure injection, destructive consequences, and outcome classificatio
       `perigee=${fairingStuck.outcome.perigeeAltitude}`,
     );
     assert.ok(
-      fairingStuck.outcome.apogeeAltitude >= 20000e3 && fairingStuck.outcome.apogeeAltitude <= 30000e3,
+      // 32 300 km since the C25 load was set to the brochure's 28.6 t (it was 28.0 t: 26 000 km).
+      fairingStuck.outcome.apogeeAltitude >= 25000e3 && fairingStuck.outcome.apogeeAltitude <= 36000e3,
       `apogee=${fairingStuck.outcome.apogeeAltitude}`,
     );
     assert.equal(

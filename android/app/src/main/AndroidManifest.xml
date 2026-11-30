@@ -30,6 +30,14 @@
                 <data android:scheme="com.astra.spaceflightbuilder" android:host="auth-callback" />
             </intent-filter>
 
+            <!-- Shared https links open the installed app (needs public/.well-known/assetlinks.json) -->
+            <intent-filter android:autoVerify="true">
+                <action android:name="android.intent.action.VIEW" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <category android:name="android.intent.category.BROWSABLE" />
+                <data android:scheme="https" android:host="astra-spaceflight.vercel.app" android:pathPrefix="/" />
+            </intent-filter>
+
         </activity>
 
         <!-- "true" only in the Google Play build type (src/play/AndroidManifest.xml). Read by ApkUpdaterPlugin. -->

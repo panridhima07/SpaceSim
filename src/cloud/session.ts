@@ -102,8 +102,15 @@ export async function initCloud(): Promise<Cloud> {
   let asking: Promise<ConsentState> | null = null;
   const askConsent = (): Promise<ConsentState> => {
     if (asking) return asking;
-    asking = showConsentDialog({ current: consent, signedIn })
+    const opened = consent; // the answer the dialog was opened with; a sync may replace `consent` meanwhile
+    asking = showConsentDialog({ current: opened, signedIn })
       .then(async (decision) => {
+        // Closed without choosing: the answer is the one already held, date and all. Sending it again
+        // would overwrite a change made on another device since this page loaded.
+        const unchanged = opened !== null && decision.decidedAt === opened.decidedAt
+          && decision.research === opened.research && decision.version === opened.version;
+        // Unchanged, and a newer answer arrived while the dialog was open: that newer answer stands.
+        if (unchanged) return consent ?? decision;
         consent = decision;
         keepLocal(decision);
         if (signedIn) await pushConsent(decision);

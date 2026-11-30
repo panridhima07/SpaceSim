@@ -102,15 +102,17 @@ describe('flyMission lvm3-m4', () => {
   });
 
   it('is a regression snapshot of the simulator event times (six reference events)', () => {
-    // Snapshot of the simulator's own times, not the published ones in vehicles.ts: fairing
-    // jettison and C25 cutoff differ from the published times by about 42 s and 19 s.
+    // Snapshot of the simulator's own times, not the published ones in vehicles.ts. Since the ascent
+    // was tuned to ISRO's brochure altitudes, fairing jettison is within 1 s of the published time;
+    // L110 separation within 0.4 s; C25 cutoff is about 25 s early (the simulated vehicle is a few
+    // per cent fast before C25).
     const events: [string, number][] = [
       ['L110 core ignition', 108.0],
       ['S200 boosters separation', 126.7],
-      ['Fairing jettison', 153.2],
-      ['L110 core separation', 307.1],
-      ['C25 cryogenic stage ignition', 309.5],
-      ['C25 cryogenic stage cutoff', 935.7],
+      ['Fairing jettison', 195.2],
+      ['L110 core separation', 305.2],
+      ['C25 cryogenic stage ignition', 307.6],
+      ['C25 cryogenic stage cutoff', 929.4],
     ];
     for (const [text, simulated] of events) {
       const marker = markerFor(text);
@@ -123,10 +125,10 @@ describe('flyMission lvm3-m4', () => {
   it('records staging and fairing separation', () => {
     const stages = record.stageSeparation!;
     expect(stages).toHaveLength(3);
-    expect(Math.abs(stages[0]! - 307.1)).toBeLessThanOrEqual(2);
+    expect(Math.abs(stages[0]! - 305.2)).toBeLessThanOrEqual(2);
     expect(Math.abs(stages[1]! - 126.7)).toBeLessThanOrEqual(2);
     expect(stages[2]).toBeNull();
-    expect(Math.abs(record.fairingSeparation! - 153.2)).toBeLessThanOrEqual(2);
+    expect(Math.abs(record.fairingSeparation! - 195.2)).toBeLessThanOrEqual(2);
   });
 
   it('reports the thrusting stage at each point', () => {
@@ -213,7 +215,7 @@ describe('flyMission lvm3-m4', () => {
 
     const maxQ = peak('maxQ');
     expect(maxQ.value).toBeGreaterThanOrEqual(0.69);
-    expect(maxQ.value).toBeLessThanOrEqual(0.82);
+    expect(maxQ.value).toBeLessThanOrEqual(0.86);
     expect(maxQ.t).toBeGreaterThanOrEqual(50);
     expect(maxQ.t).toBeLessThanOrEqual(65);
 

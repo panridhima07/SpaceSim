@@ -148,6 +148,10 @@ export default defineConfig({
         admin: resolve(__dirname, 'admin.html'),
         parts: resolve(__dirname, 'parts.html'),
         presentation: resolve(__dirname, 'presentation.html'),
+        privacy: resolve(__dirname, 'privacy.html'),
+        terms: resolve(__dirname, 'terms.html'),
+        support: resolve(__dirname, 'support.html'),
+        licenses: resolve(__dirname, 'licenses.html'),
       },
       output: {
         // Long-cacheable vendor chunks, split out of the sign-in gate chunk.

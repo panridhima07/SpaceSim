@@ -1,0 +1,184 @@
+/* Rocket outline (builder). Uses the --sfb-* variables from style.css. Readable at 280 px. */
+
+.sfb-b-outline {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  min-width: 0;
+  color: var(--sfb-text, #ededee);
+  font-size: 13px;
+  line-height: 1.3;
+}
+
+.sfb-b-outline-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px 8px;
+  padding: 4px 6px;
+  border-bottom: 1px solid var(--sfb-line, rgba(255, 255, 255, 0.18));
+}
+
+.sfb-b-outline-summary {
+  color: var(--sfb-muted, #9a9aa0);
+  font-family: var(--sfb-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 12px;
+}
+
+.sfb-b-outline-check {
+  appearance: none;
+  min-height: 28px;
+  padding: 2px 10px;
+  border: 1px solid var(--sfb-warning, #ffd166);
+  border-radius: 999px;
+  background: transparent;
+  color: var(--sfb-warning, #ffd166);
+  font: inherit;
+  font-size: 12px;
+  cursor: pointer;
+}
+
+.sfb-b-outline-check:hover:not(:disabled) {
+  background: color-mix(in srgb, var(--sfb-warning, #ffd166) 16%, transparent);
+}
+
+.sfb-b-outline-check.is-clear,
+.sfb-b-outline-check:disabled {
+  border-color: var(--sfb-line, rgba(255, 255, 255, 0.18));
+  color: var(--sfb-muted, #9a9aa0);
+  cursor: default;
+}
+
+.sfb-b-outline-check:focus-visible,
+.sfb-b-outline-item:focus-visible > .sfb-b-outline-row {
+  outline: 2px solid var(--sfb-accent, #f5a65b);
+  outline-offset: -2px;
+}
+
+.sfb-b-outline-tree {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.sfb-b-outline-item {
+  min-width: 0;
+  outline: none;
+}
+
+.sfb-b-outline-group {
+  margin-left: 12px;
+  padding-left: 4px;
+  border-left: 1px solid var(--sfb-line, rgba(255, 255, 255, 0.18));
+}
+
+.sfb-b-outline-group[hidden] {
+  display: none;
+}
+
+.sfb-b-outline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 2px 6px;
+  min-height: 28px;
+  padding: 3px 6px;
+  border-radius: 6px;
+  cursor: pointer;
+  user-select: none;
+}
+
+.sfb-b-outline-row:hover {
+  background: rgba(255, 255, 255, 0.06);
+}
+
+.sfb-b-outline-item.is-selected > .sfb-b-outline-row {
+  background: color-mix(in srgb, var(--sfb-accent, #f5a65b) 20%, transparent);
+  box-shadow: inset 3px 0 0 var(--sfb-accent, #f5a65b);
+}
+
+.sfb-b-outline-stage > .sfb-b-outline-row {
+  min-height: 30px;
+  font-weight: 600;
+  letter-spacing: 0.01em;
+}
+
+.sfb-b-outline-caret {
+  flex: 0 0 14px;
+  width: 14px;
+  color: var(--sfb-muted, #9a9aa0);
+  text-align: center;
+  font-size: 11px;
+}
+
+.sfb-b-outline-icon {
+  display: inline-flex;
+  flex: 0 0 16px;
+  color: var(--sfb-accent2, #5fc4b8);
+}
+
+.sfb-b-outline-name {
+  flex: 1 1 90px;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sfb-b-outline-meta {
+  flex: 0 1 auto;
+  color: var(--sfb-muted, #9a9aa0);
+  font-family: var(--sfb-mono, ui-monospace, Menlo, Consolas, monospace);
+  font-size: 11px;
+  white-space: nowrap;
+}
+
+.sfb-b-outline-warn {
+  flex: 0 0 auto;
+  color: var(--sfb-warning, #ffd166);
+  font-size: 13px;
+}
+
+.sfb-b-outline-warn[hidden],
+.sfb-b-outline-issue[hidden] {
+  display: none;
+}
+
+.sfb-b-outline-issue {
+  flex: 1 1 100%;
+  padding-left: 40px;
+  color: var(--sfb-warning, #ffd166);
+  font-size: 12px;
+  white-space: normal;
+  overflow-wrap: anywhere;
+}
+
+@media (pointer: coarse) {
+  .sfb-b-outline-row {
+    min-height: 40px;
+  }
+
+  .sfb-b-outline-check {
+    min-height: 40px;
+  }
+
+  .sfb-b-outline-caret {
+    flex-basis: 24px;
+    width: 24px;
+  }
+}
+
+/* Same touch sizes under the app's mobile layout, where pointer: coarse may not match. */
+.sfb-mobile .sfb-b-outline-row,
+.sfb-mobile .sfb-b-outline-stage > .sfb-b-outline-row,
+.sfb-mobile .sfb-b-outline-check {
+  min-height: 40px;
+}
+
+@media (prefers-reduced-motion: no-preference) {
+  .sfb-b-outline-row {
+    transition: background-color 120ms var(--sfb-ease-out, ease-out);
+  }
+}

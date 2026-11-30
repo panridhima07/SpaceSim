@@ -2,7 +2,7 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { addExternalPart, createEmptyDesign, type Design } from '../builder/design';
 import { listSavedDesigns, STORAGE_KEY as LOCAL_DESIGNS_KEY } from '../builder/storage';
-import { pullDesigns, removeDesign } from './designSync';
+import { pullDesigns, pushDesign, removeDesign } from './designSync';
 import type { Cloud } from './session';
 import type { CloudDesign } from './types';
 
@@ -115,5 +115,52 @@ describe('removeDesign and pullDesigns with failing deletes', () => {
     // The local-to-cloud mapping entry for the removed design is dropped; the other one stays.
     expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toEqual({ 'local-2': 'cloud-2' });
     expect(localStorage.getItem(LOCAL_DESIGNS_KEY)).toBeNull();
+  });
+});
+
+describe('pushDesign status', () => {
+  const design = { ...createEmptyDesign('Pushed'), id: 'local-9' } as Design;
+
+  it("returns 'skipped' and does not call the store when the account store is off", async () => {
+    const { cloud, store } = fakeCloud();
+    store.enabled = false;
+    expect(await pushDesign(cloud, design)).toBe('skipped');
+    expect(store.saveDesign).not.toHaveBeenCalled();
+  });
+
+  it("returns 'ok' and records the account row id when saveDesign returns an id", async () => {
+    const { cloud, store } = fakeCloud();
+    store.saveDesign.mockResolvedValue('cloud-9' as never);
+    expect(await pushDesign(cloud, design)).toBe('ok');
+    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toEqual({ 'local-9': 'cloud-9' });
+  });
+
+  it("returns 'failed' when saveDesign returns null, and keeps the map untouched", async () => {
+    const { cloud, store } = fakeCloud();
+    expect(await pushDesign(cloud, design)).toBe('failed');
+    expect(store.saveDesign).toHaveBeenCalledTimes(1);
+    expect(localStorage.getItem(MAP_KEY)).toBeNull();
+  });
+
+  it("returns 'failed' when both the update and the fresh insert return null", async () => {
+    localStorage.setItem(MAP_KEY, JSON.stringify({ 'local-9': 'cloud-gone' }));
+    const { cloud, store } = fakeCloud();
+    expect(await pushDesign(cloud, design)).toBe('failed');
+    expect(store.saveDesign).toHaveBeenCalledTimes(2);
+    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toEqual({ 'local-9': 'cloud-gone' });
+  });
+
+  it("returns 'ok' when the update misses but the fresh insert succeeds", async () => {
+    localStorage.setItem(MAP_KEY, JSON.stringify({ 'local-9': 'cloud-gone' }));
+    const { cloud, store } = fakeCloud();
+    store.saveDesign.mockResolvedValueOnce(null as never).mockResolvedValueOnce('cloud-new' as never);
+    expect(await pushDesign(cloud, design)).toBe('ok');
+    expect(JSON.parse(localStorage.getItem(MAP_KEY)!)).toEqual({ 'local-9': 'cloud-new' });
+  });
+
+  it("returns 'failed' instead of throwing when saveDesign throws", async () => {
+    const { cloud, store } = fakeCloud();
+    store.saveDesign.mockRejectedValue(new Error('network down') as never);
+    await expect(pushDesign(cloud, design)).resolves.toBe('failed');
   });
 });

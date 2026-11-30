@@ -173,6 +173,35 @@ describe('parseRockSimXml', () => {
   });
 });
 
+describe('parseRockSimXml decimal comma', () => {
+  const noseLen = (v: string): number => {
+    const model = parseRockSimXml(SAMPLE_RKT.replace('<Len>100</Len>', `<Len>${v}</Len>`));
+    const nose = model.components.find((c) => c.kind === 'nosecone');
+    return nose ? nose.length : NaN;
+  };
+
+  it.each([
+    ['0,5', 0.0005],
+    ['0,125', 0.000125],
+    ['12,5', 0.0125],
+    ['1,25', 0.00125],
+  ])('reads %s as a decimal', (text, metres) => {
+    const len = noseLen(text);
+    expect(Math.abs(len - metres)).toBeLessThan(1e-9);
+  });
+
+  it('accepts a signed decimal comma (-0,3): parsed, so not the 0.1 m fallback', () => {
+    expect(noseLen('-0,3')).toBeLessThan(0.01);
+  });
+
+  it.each(['1,234', '12,500', '999,999', '1,2,3', '1,234.5', '1234567,89012'])(
+    'treats %s as unparsable and uses the fallback length',
+    (text) => {
+      expect(noseLen(text)).toBeCloseTo(0.1, 9);
+    },
+  );
+});
+
 describe('parseRockSimXml limits', () => {
   it('rejects DOCTYPE and ENTITY declarations', () => {
     expect(() => parseRockSimXml(`<?xml version="1.0"?><!DOCTYPE x [<!ENTITY e "v">]>${SAMPLE_RKT}`)).toThrow(/DOCTYPE or ENTITY/);
@@ -186,5 +215,28 @@ describe('parseRockSimXml limits', () => {
       if (c.kind === 'bodytube') expect(c.outerRadius).toBeLessThanOrEqual(10);
     }
     expect(model.components.some((c) => c.kind === 'finset' && c.count === 64)).toBe(true);
+  });
+
+  it('falls back to model-rocket sizes, not metres, when a dimension is missing', () => {
+    const xml = SAMPLE_RKT.replace('<BaseDia>25</BaseDia>', '')
+      .replace('<WallThickness>2</WallThickness>', '')
+      .replace('<OD>25</OD>', '')
+      .replace('<ID>23.6</ID>', '')
+      .replace('<Thickness>2</Thickness>', '')
+      .replace('<OD>18.7</OD>', '')
+      .replace('<ID>18</ID>', '')
+      .replace('<OD>23.6</OD>', '');
+    const model = parseRockSimXml(xml);
+    const kinds = new Set(model.components.map((c) => c.kind));
+    for (const k of ['nosecone', 'bodytube', 'finset', 'innertube']) expect(kinds.has(k as never)).toBe(true);
+    for (const c of model.components) {
+      if (c.kind === 'nosecone') {
+        expect(c.baseRadius).toBeCloseTo(0.025, 6);
+        expect(c.thickness).toBeLessThanOrEqual(0.002 + 1e-9);
+      }
+      if (c.kind === 'bodytube' || c.kind === 'innertube') expect(c.outerRadius).toBeLessThanOrEqual(0.025 + 1e-9);
+      if (c.kind === 'finset') expect(c.thickness).toBeCloseTo(0.002, 6);
+      if (c.kind === 'ring') expect(c.outerRadius).toBeLessThanOrEqual(0.025 + 1e-9);
+    }
   });
 });

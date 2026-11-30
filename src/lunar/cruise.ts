@@ -533,7 +533,7 @@ export function flyCruise(opts: CruiseOptions = {}): CruiseRecord {
     if (!p.hit) break;
     c = p.s;
     if (c.t < tLand - 1.5 * DAY) continue;
-    const cr = Math.asin(dot(siteDir(c.t + 500), normalOf(c)));
+    const cr = Math.asin(Math.max(-1, Math.min(1, dot(siteDir(c.t + 500), normalOf(c)))));
     if (!best || Math.abs(cr) < Math.abs(best.cross)) best = { s: c, cross: cr };
   }
   if (!best) throw new Error('cruise: no landing pass found');

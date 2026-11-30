@@ -17,6 +17,13 @@ export interface LauncherStage {
   engineCount: number;
   /** Present on strap-on boosters: `count` copies around the first core stage. */
   parallel?: { count: number; radialOffset: number; attachStation: number; phase?: number };
+  /** Stowed grid fins on a core stage: `count` panels, `span` long along the axis, `chord` around the body,
+   *  top edge `stationFromTop` m below the top of the stage. */
+  gridFins?: { count: number; span: number; chord: number; stationFromTop: number };
+  /** Stowed landing legs on a core stage: `count` tapered fairings from the stage base, `length` m up. */
+  legs?: { count: number; length: number };
+  /** What the stage burns, when known; picks the plume look (see launcherPlume classifyPropellants). */
+  propellant?: 'solid' | 'kerolox' | 'hydrolox' | 'hypergolic';
 }
 
 export interface LauncherSpec {
@@ -58,7 +65,15 @@ const COLORS = {
   base: 0x2a2d33,
   ring: 0xbfc3c8,
   strut: 0x8d939b,
+  gridFin: 0xa3a8ae,
+  leg: 0xeeeee9,
 } as const;
+
+const GRID_FIN_THICKNESS = 0.12; // m
+const GRID_FIN_STANDOFF = 0.015; // m, gap between a stowed part's inner face and the skin
+const LEG_PROUD = 0.25; // m, how far a stowed leg stands off the skin
+const LEG_BASE_WIDTH = 0.9; // m
+const LEG_TOP_WIDTH = 0.35; // m
 
 const RADIAL_SEGMENTS = 48;
 const NOSE_POINTS = 32;
@@ -265,6 +280,104 @@ function stageBody(
   return mesh;
 }
 
+/**
+ * Radial coordinate (in a panel's plane, facing +Z) of a point at lateral offset x and outward offset o
+ * from a body of radius innerRadius. The point sits at distance innerRadius + o from the axis, so a flat
+ * panel bent this way follows the cylinder instead of floating off its chord.
+ */
+function hugZ(innerRadius: number, x: number, o: number): number {
+  const r = innerRadius + o;
+  return Math.sqrt(Math.max(0, r * r - x * x));
+}
+
+/** Grey lattice texture for a grid fin (frame plus crossing bars). Null without a canvas (tests, SSR). */
+function gridFinTexture(): THREE.CanvasTexture | null {
+  if (!canvasAvailable()) return null;
+  const size = 256;
+  const bar = 12;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+  ctx.fillStyle = `#${new THREE.Color(COLORS.gridFin).getHexString()}`;
+  ctx.fillRect(0, 0, size, size);
+  ctx.fillStyle = 'rgba(45,50,58,0.6)';
+  ctx.fillRect(0, 0, size, bar);
+  ctx.fillRect(0, size - bar, size, bar);
+  ctx.fillRect(0, 0, bar, size);
+  ctx.fillRect(size - bar, 0, bar, size);
+  for (let i = 1; i < 4; i++) {
+    const p = (i / 4) * size - bar / 2;
+    ctx.fillRect(0, p, size, bar);
+    ctx.fillRect(p, 0, bar, size);
+  }
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  tex.anisotropy = 4;
+  return tex;
+}
+
+/**
+ * Stowed grid fins and landing legs for one core stage. Both are children of the stage group, so they
+ * separate with it. Called only when the stage has `gridFins` or `legs`; otherwise nothing is added.
+ */
+function addStowedAppendages(stageGroup: THREE.Group, stage: LauncherStage, baseY: number, mats: MaterialSet): void {
+  const innerRadius = stage.radius + GRID_FIN_STANDOFF;
+  const topY = baseY + stage.length;
+
+  const fins = stage.gridFins;
+  if (fins && fins.count > 0) {
+    // Unit box bent around the body: x across the chord, y along the span, z outward through the thickness.
+    const map = gridFinTexture();
+    const finMat = makeMaterial(map ? 0xffffff : COLORS.gridFin, { map, roughness: 0.6, metalness: 0.7 });
+    const finGeom = new THREE.BoxGeometry(1, 1, 1, 4, 1, 1);
+    const finPos = finGeom.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < finPos.count; i++) {
+      const x = finPos.getX(i) * fins.chord;
+      const o = (finPos.getZ(i) + 0.5) * GRID_FIN_THICKNESS;
+      finPos.setXYZ(i, x, finPos.getY(i) * fins.span, hugZ(innerRadius, x, o));
+    }
+    finGeom.computeVertexNormals();
+    const finCenterY = Math.max(baseY + fins.span / 2, topY - fins.stationFromTop - fins.span / 2);
+    for (let k = 0; k < fins.count; k++) {
+      const fin = new THREE.Mesh(finGeom, finMat);
+      fin.name = `gridfin-${k}`;
+      fin.position.y = finCenterY;
+      fin.rotation.y = (2 * Math.PI * k) / fins.count;
+      fin.castShadow = true;
+      stageGroup.add(fin);
+    }
+  }
+
+  const legs = stage.legs;
+  if (legs && legs.count > 0) {
+    // Unit box tapered from LEG_BASE_WIDTH to LEG_TOP_WIDTH and bent around the body. Face order of
+    // BoxGeometry is +x, -x, +y, -y, +z, -z, so the -y (foot) face takes the dark base material.
+    const len = Math.min(legs.length, stage.length);
+    const paint = makeMaterial(COLORS.leg, { roughness: 0.5, metalness: 0.05 });
+    const legMats = [paint, paint, paint, mats.base, paint, paint];
+    const legGeom = new THREE.BoxGeometry(1, 1, 1, 8, 1, 1);
+    const legPos = legGeom.attributes.position as THREE.BufferAttribute;
+    for (let i = 0; i < legPos.count; i++) {
+      const t = legPos.getY(i) + 0.5; // 0 at the stage base, 1 at the leg tip
+      const x = legPos.getX(i) * (LEG_BASE_WIDTH + (LEG_TOP_WIDTH - LEG_BASE_WIDTH) * t);
+      const o = (legPos.getZ(i) + 0.5) * LEG_PROUD;
+      legPos.setXYZ(i, x, t * len, hugZ(innerRadius, x, o));
+    }
+    legGeom.computeVertexNormals();
+    // Legs sit 45 degrees round from the fins when both are present.
+    const legOffset = fins && fins.count > 0 ? Math.PI / 4 : 0;
+    for (let k = 0; k < legs.count; k++) {
+      const leg = new THREE.Mesh(legGeom, legMats);
+      leg.name = `leg-${k}`;
+      leg.position.y = baseY;
+      leg.rotation.y = legOffset + (2 * Math.PI * k) / legs.count;
+      leg.castShadow = true;
+      stageGroup.add(leg);
+    }
+  }
+}
+
 function buildBoosterStage(
   stage: LauncherStage,
   mats: MaterialSet,
@@ -449,6 +562,7 @@ export function buildLauncherMesh(spec: LauncherSpec): LauncherMesh {
       }
 
       addNozzles(stageGroup, coreTopY, stage.radius, stage.engineCount, mats);
+      if (stage.gridFins || stage.legs) addStowedAppendages(stageGroup, stage, coreTopY, mats);
 
       coreTopY += stage.length;
       lastCoreRadius = stage.radius;

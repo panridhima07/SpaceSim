@@ -1,3 +1,9 @@
+:root {
+  --sat: env(safe-area-inset-top, 0px);
+  --sar: env(safe-area-inset-right, 0px);
+  --sab: env(safe-area-inset-bottom, 0px);
+  --sal: env(safe-area-inset-left, 0px);
+}
 html, body { margin: 0; height: 100%; overflow: hidden; background: #000; }
 canvas { display: block; touch-action: none; }
 
@@ -413,6 +419,12 @@ canvas { display: block; touch-action: none; }
   box-shadow:
     inset 0 2px 5px rgba(0, 0, 0, 0.55),
     0 0 0 3px rgba(245, 166, 91, 0.18);
+}
+
+.sfb-input:focus-visible,
+.sfb-select:focus-visible {
+  outline: 2px solid var(--sfb-accent);
+  outline-offset: 2px;
 }
 
 .sfb-select option {
@@ -1181,7 +1193,7 @@ canvas { display: block; touch-action: none; }
   top: 0;
   left: 0;
   right: 0;
-  padding: calc(env(safe-area-inset-top, 0px) + 8px) 8px 0;
+  padding: calc(var(--sat) + 8px) 8px 0;
   pointer-events: none;
   z-index: 2;
 }
@@ -1281,7 +1293,7 @@ canvas { display: block; touch-action: none; }
   gap: 10px;
   position: fixed;
   right: 8px;
-  top: calc(env(safe-area-inset-top, 0px) + 66px);
+  top: calc(var(--sat) + 66px);
   pointer-events: none;
   z-index: 3;
 }
@@ -1336,7 +1348,7 @@ canvas { display: block; touch-action: none; }
 .sfb-root.sfb-mobile .sfb-dock {
   left: 8px;
   right: 8px;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+  bottom: calc(var(--sab) + 8px);
   width: auto;
   max-width: none;
   translate: none;
@@ -1413,7 +1425,7 @@ canvas { display: block; touch-action: none; }
 .sfb-root.sfb-mobile .sfb-replay {
   left: 8px;
   right: 8px;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 100px);
+  bottom: calc(var(--sab) + 100px);
   width: auto;
   translate: none;
   transform: none;
@@ -1427,7 +1439,7 @@ canvas { display: block; touch-action: none; }
 }
 
 .sfb-root.sfb-mobile .sfb-toasts {
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 152px);
+  bottom: calc(var(--sab) + 152px);
 }
 
 /* ----- Bottom sheet: tabs over the lower part of the screen ----- */
@@ -1446,7 +1458,7 @@ canvas { display: block; touch-action: none; }
   border: 1px solid var(--sfb-line);
   border-bottom: none;
   border-radius: 14px 14px 0 0;
-  padding-bottom: env(safe-area-inset-bottom, 0px);
+  padding-bottom: var(--sab);
   transform: translateY(105%);
   visibility: hidden;
   /* Closing: quick and accelerating. The open state below sets the slower ease-out. */
@@ -1603,7 +1615,7 @@ canvas { display: block; touch-action: none; }
   border-left: 1px solid var(--sfb-line);
   border-radius: 0;
   padding-bottom: 0;
-  padding-right: env(safe-area-inset-right, 0px);
+  padding-right: var(--sar);
   transform: translateX(105%);
   transition: transform 160ms var(--sfb-ease-in), visibility 0s linear 160ms;
 }
@@ -1664,7 +1676,20 @@ canvas { display: block; touch-action: none; }
   display: flex;
   flex-direction: column;
   align-items: center;
+  appearance: none;
+  padding: 0;
+  border: none;
+  background: none;
+  font: inherit;
   line-height: 1.15;
+  color: inherit;
+  text-align: center;
+  cursor: inherit;
+}
+
+.sfb-b-stat:focus-visible {
+  outline: 2px solid var(--sfb-accent);
+  outline-offset: 2px;
 }
 
 .sfb-b-stat-k {
@@ -1969,6 +1994,10 @@ canvas { display: block; touch-action: none; }
   white-space: nowrap;
 }
 
+.sfb-b-insp-snap {
+  display: flex;
+  margin: 2px 0 6px;
+}
 .sfb-b-insp-actions {
   display: flex;
   flex-wrap: wrap;
@@ -2045,7 +2074,7 @@ canvas { display: block; touch-action: none; }
 /* ----- Build Mode: Phone layout (.sfb-mobile) ----- */
 
 .sfb-builder.sfb-mobile .sfb-b-top {
-  top: calc(env(safe-area-inset-top, 0px) + 6px);
+  top: calc(var(--sat) + 6px);
   left: 8px;
   right: 8px;
   padding: 6px 10px;
@@ -2073,7 +2102,7 @@ canvas { display: block; touch-action: none; }
   position: fixed;
   left: 8px;
   right: 8px;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+  bottom: calc(var(--sab) + 8px);
   padding: 6px;
   z-index: 4;
 }
@@ -2089,7 +2118,7 @@ canvas { display: block; touch-action: none; }
   top: auto;
   left: 8px;
   right: 8px;
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 68px);
+  bottom: calc(var(--sab) + 68px);
   width: auto;
   max-height: 52vh;
   display: none;
@@ -2099,6 +2128,13 @@ canvas { display: block; touch-action: none; }
 .sfb-builder.sfb-mobile .sfb-b-palette.is-drawer-open,
 .sfb-builder.sfb-mobile .sfb-b-right.is-drawer-open {
   display: flex;
+}
+
+/* Mirror / Center row at the top of the Parts drawer (phones only). */
+.sfb-builder.sfb-mobile .sfb-b-pal-view {
+  flex: none;
+  gap: 6px;
+  margin-bottom: 6px;
 }
 
 .sfb-builder.sfb-mobile .sfb-b-part-card,
@@ -2114,7 +2150,7 @@ canvas { display: block; touch-action: none; }
 }
 
 .sfb-builder.sfb-mobile .sfb-b-snap-banner {
-  top: calc(env(safe-area-inset-top, 0px) + 60px);
+  top: calc(var(--sat) + 60px);
   width: calc(100vw - 16px);
   max-width: none;
 }
@@ -2139,7 +2175,7 @@ canvas { display: block; touch-action: none; }
   display: flex;
   align-items: center;
   justify-content: center;
-  padding: calc(env(safe-area-inset-top, 0px) + 16px) 16px calc(env(safe-area-inset-bottom, 0px) + 16px);
+  padding: calc(var(--sat) + 16px) 16px calc(var(--sab) + 16px);
   z-index: 20;
   pointer-events: auto;
 }
@@ -2345,7 +2381,7 @@ canvas { display: block; touch-action: none; }
 }
 
 .sfb-builder.sfb-mobile .sfb-b-tutorial {
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 72px);
+  bottom: calc(var(--sab) + 72px);
 }
 
 /* ==========================================================================
@@ -2455,33 +2491,33 @@ canvas { display: block; touch-action: none; }
 /* 7. Android status/navigation bar safe-area insets (portrait & landscape) */
 .sfb-root.sfb-root.sfb-mobile .sfb-hud-top {
   padding:
-    calc(env(safe-area-inset-top, 0px) + 8px)
-    calc(env(safe-area-inset-right, 0px) + 8px)
+    calc(var(--sat) + 8px)
+    calc(var(--sar) + 8px)
     0
-    calc(env(safe-area-inset-left, 0px) + 8px);
+    calc(var(--sal) + 8px);
 }
 
 .sfb-root.sfb-root.sfb-mobile .sfb-hud-rail {
-  right: calc(env(safe-area-inset-right, 0px) + 8px);
-  top: calc(env(safe-area-inset-top, 0px) + 66px);
+  right: calc(var(--sar) + 8px);
+  top: calc(var(--sat) + 66px);
 }
 
 .sfb-root.sfb-root.sfb-mobile .sfb-dock {
-  left: calc(env(safe-area-inset-left, 0px) + 8px);
-  right: calc(env(safe-area-inset-right, 0px) + 8px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 8px);
+  left: calc(var(--sal) + 8px);
+  right: calc(var(--sar) + 8px);
+  bottom: calc(var(--sab) + 8px);
 }
 
 .sfb-root.sfb-root.sfb-mobile .sfb-replay {
-  left: calc(env(safe-area-inset-left, 0px) + 8px);
-  right: calc(env(safe-area-inset-right, 0px) + 8px);
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 100px);
+  left: calc(var(--sal) + 8px);
+  right: calc(var(--sar) + 8px);
+  bottom: calc(var(--sab) + 100px);
 }
 
 .sfb-root.sfb-root.sfb-mobile.sfb-landscape .sfb-sheet {
-  padding-top: env(safe-area-inset-top, 0px);
-  padding-bottom: env(safe-area-inset-bottom, 0px);
-  padding-right: env(safe-area-inset-right, 0px);
+  padding-top: var(--sat);
+  padding-bottom: var(--sab);
+  padding-right: var(--sar);
 }
 
 /* 8. Builder Stack Block Drag-and-Drop & Inline Move Buttons */
@@ -2582,7 +2618,7 @@ canvas { display: block; touch-action: none; }
 }
 
 .sfb-root.sfb-root.sfb-mobile.sfb-landscape .sfb-replay {
-  right: calc(env(safe-area-inset-right, 0px) + 118px);
+  right: calc(var(--sar) + 118px);
 }
 
 /* ---------- Builder: rename on phones, delete confirmation ---------- */
@@ -2626,7 +2662,7 @@ canvas { display: block; touch-action: none; }
 }
 
 body:has(.sfb-root:not(.sfb-hidden):not(.sfb-mobile) .sfb-brand) .auth-chip {
-  top: calc(7px + env(safe-area-inset-top, 0px));
+  top: calc(7px + var(--sat));
 }
 
 /* Desktop builder: the left end of the top bar, so the palette's search box is free. */
@@ -2639,15 +2675,15 @@ body:has(.sfb-root:not(.sfb-hidden):not(.sfb-mobile) .sfb-brand) .auth-chip {
 }
 
 body:has(.sfb-builder:not(.sfb-hidden):not(.sfb-mobile)) .auth-chip {
-  top: calc(18px + env(safe-area-inset-top, 0px));
-  left: calc(20px + env(safe-area-inset-left, 0px));
+  top: calc(18px + var(--sat));
+  left: calc(20px + var(--sal));
 }
 
 /* Phones: under the top strip, level with the right rail. */
 body:has(.sfb-root.sfb-mobile:not(.sfb-hidden) .sfb-hud-rail) .auth-chip,
 body:has(.sfb-builder.sfb-mobile:not(.sfb-hidden)) .auth-chip {
-  top: calc(66px + env(safe-area-inset-top, 0px));
-  left: calc(8px + env(safe-area-inset-left, 0px));
+  top: calc(66px + var(--sat));
+  left: calc(8px + var(--sal));
 }
 
 /* Away while something else needs that corner: hand flying, the expanded readouts, and the
@@ -2784,7 +2820,7 @@ body:has(.sfb-builder.sfb-mobile:not(.sfb-hidden) .sfb-b-snap-banner:not(.sfb-hi
 }
 
 .sfb-root.sfb-root.sfb-mobile .sfb-replay {
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 164px);
+  bottom: calc(var(--sab) + 164px);
 }
 
 /* Landscape is short: the button joins the single row instead of adding one. */
@@ -2797,5 +2833,460 @@ body:has(.sfb-builder.sfb-mobile:not(.sfb-hidden) .sfb-b-snap-banner:not(.sfb-hi
 }
 
 .sfb-root.sfb-root.sfb-mobile.sfb-landscape .sfb-replay {
-  bottom: calc(env(safe-area-inset-bottom, 0px) + 100px);
+  bottom: calc(var(--sab) + 100px);
+}
+
+/* Constellations toggle in the view controls (same look as the other dock toggles). */
+.sfb-btn.sfb-btn-constellations {
+  white-space: nowrap;
+}
+
+/* Builder toasts: wrap instead of truncating, and sit above drawers and the mobile bar. */
+.sfb-toasts {
+  z-index: 100;
+}
+
+.sfb-toast.sfb-toast-wrap {
+  white-space: normal;
+  max-width: min(92vw, 420px);
+  text-align: center;
+  border-radius: 14px;
+}
+
+/* Larger touch hit areas on coarse pointers; the look is unchanged. Stack-row buttons sit
+   4px apart inside a clipped row, so each only grows 2px toward a neighbour (they just touch). */
+@media (pointer: coarse) {
+  .sfb-b-del,
+  .sfb-b-swatch,
+  .sfb-b-move {
+    position: relative;
+  }
+
+  .sfb-b-del::after,
+  .sfb-b-swatch::after,
+  .sfb-b-move::after {
+    content: '';
+    position: absolute;
+  }
+
+  .sfb-b-del::after {
+    inset: 0 0 0 -2px;
+  }
+
+  .sfb-b-move::after {
+    inset: 0 -2px;
+  }
+
+  /* Swatches wrap with a 6px gap: 3px on every side makes neighbours just touch. */
+  .sfb-b-swatch::after {
+    inset: -3px;
+  }
+}
+
+/* ===== Parts palette navigation: counts, size chips, recent row, folding group headings ===== */
+.sfb-root.sfb-root.sfb-builder .sfb-b-cat {
+  position: relative;
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-cat-count {
+  position: absolute;
+  top: 2px;
+  right: 3px;
+  min-width: 14px;
+  padding: 0 3px;
+  border-radius: 7px;
+  background: rgba(255, 255, 255, 0.1);
+  color: var(--sfb-muted);
+  font-size: 9px;
+  font-weight: 600;
+  line-height: 14px;
+  text-align: center;
+  letter-spacing: 0;
+  pointer-events: none;
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-cat.is-active .sfb-b-cat-count {
+  background: rgba(245, 166, 91, 0.3);
+  color: #fff;
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-sizes,
+.sfb-root.sfb-root.sfb-builder .sfb-b-recent {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  overflow-x: auto;
+  padding-bottom: 2px;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-sizes::-webkit-scrollbar,
+.sfb-root.sfb-root.sfb-builder .sfb-b-recent::-webkit-scrollbar {
+  display: none;
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-size-chip,
+.sfb-root.sfb-root.sfb-builder .sfb-b-recent-chip {
+  appearance: none;
+  flex: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  padding: 3px 8px;
+  border-radius: 999px;
+  border: 1px solid var(--sfb-line);
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--sfb-muted);
+  font: inherit;
+  font-size: 11px;
+  line-height: 1.3;
+  white-space: nowrap;
+  cursor: pointer;
+  pointer-events: auto;
+  transition:
+    background-color 150ms var(--sfb-ease-out),
+    border-color 150ms var(--sfb-ease-out),
+    color 150ms var(--sfb-ease-out);
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-size-chip.is-active {
+  border-color: var(--sfb-accent);
+  background: rgba(245, 166, 91, 0.2);
+  color: #fff;
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-recent-label {
+  flex: none;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--sfb-muted);
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-recent-chip {
+  color: #fff;
+  max-width: 150px;
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-recent-chip.is-misfit {
+  opacity: 0.55;
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-recent-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-recent-size {
+  font-size: 9.5px;
+  font-weight: 700;
+  color: var(--sfb-muted);
+}
+
+@media (hover: hover) {
+  .sfb-root.sfb-root.sfb-builder .sfb-b-size-chip:not(.is-active):hover,
+  .sfb-root.sfb-root.sfb-builder .sfb-b-recent-chip:hover {
+    border-color: var(--sfb-accent);
+    color: #fff;
+  }
+}
+
+/* Group headings are real buttons: they fold and unfold their parts. */
+.sfb-root.sfb-root.sfb-builder .sfb-b-part-list .sfb-b-group-head {
+  appearance: none;
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  width: 100%;
+  border: none;
+  background: none;
+  text-align: left;
+  font: inherit;
+  font-size: 10px;
+  font-weight: 600;
+  letter-spacing: 0.16em;
+  text-transform: uppercase;
+  color: var(--sfb-muted);
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-group-caret {
+  flex: none;
+  width: 10px;
+  transition: transform 150ms var(--sfb-ease-out);
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-group-head[aria-expanded='false'] .sfb-b-group-caret {
+  transform: rotate(-90deg);
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-group-label {
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-group-count {
+  flex: none;
+  font-size: 10px;
+  letter-spacing: 0;
+  opacity: 0.8;
+}
+
+.sfb-root.sfb-root.sfb-builder .sfb-b-part-list .sfb-b-group-head:focus-visible,
+.sfb-root.sfb-root.sfb-builder .sfb-b-size-chip:focus-visible,
+.sfb-root.sfb-root.sfb-builder .sfb-b-recent-chip:focus-visible,
+.sfb-root.sfb-root.sfb-builder .sfb-b-part-card:focus-visible,
+.sfb-root.sfb-root.sfb-builder .sfb-b-fits:focus-visible {
+  outline: 2px solid var(--sfb-accent);
+  outline-offset: 1px;
+}
+
+@media (hover: hover) {
+  .sfb-root.sfb-root.sfb-builder .sfb-b-part-list .sfb-b-group-head:hover {
+    color: #fff;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sfb-root.sfb-root.sfb-builder .sfb-b-group-caret,
+  .sfb-root.sfb-root.sfb-builder .sfb-b-size-chip,
+  .sfb-root.sfb-root.sfb-builder .sfb-b-recent-chip {
+    transition: none;
+  }
+}
+
+/* Phones and touch screens: chips and headings are finger-sized and scroll sideways. */
+.sfb-builder.sfb-mobile .sfb-b-size-chip,
+.sfb-builder.sfb-mobile .sfb-b-recent-chip,
+.sfb-builder.sfb-mobile .sfb-b-group-head,
+.sfb-builder.sfb-mobile .sfb-b-fits,
+.sfb-builder.sfb-mobile .sfb-b-clear-filters {
+  min-height: 40px;
+}
+
+@media (pointer: coarse) {
+  .sfb-root.sfb-root.sfb-builder .sfb-b-size-chip,
+  .sfb-root.sfb-root.sfb-builder .sfb-b-recent-chip,
+  .sfb-root.sfb-root.sfb-builder .sfb-b-part-list .sfb-b-group-head,
+  .sfb-root.sfb-root.sfb-builder .sfb-b-fits,
+  .sfb-root.sfb-root.sfb-builder .sfb-b-clear-filters,
+  .sfb-root.sfb-root.sfb-builder .sfb-b-link {
+    min-height: 40px;
+  }
+
+  .sfb-root.sfb-root.sfb-builder .sfb-b-size-chip,
+  .sfb-root.sfb-root.sfb-builder .sfb-b-recent-chip {
+    padding: 0 12px;
+  }
+}
+
+/* ----- Build guide strip, List/Outline switch, "Start from a rocket" dialog ----- */
+
+/* The strip sits under the top bar, between the two side panels, clear of the 3D view's own controls. */
+.sfb-builder > .sfb-guide {
+  position: fixed;
+  top: 74px;
+  left: 292px;
+  right: 304px;
+  width: auto;
+  z-index: 2;
+}
+
+.sfb-builder.sfb-mobile > .sfb-guide {
+  top: calc(var(--sat) + 64px);
+  left: 8px;
+  right: 8px;
+  flex-wrap: wrap;
+}
+
+/* The three first-run steps say the same thing while the guide shows. */
+.sfb-root .sfb-b-tutorial.is-yielded {
+  display: none;
+}
+
+.sfb-b-viewswitch {
+  display: flex;
+  gap: 4px;
+  flex: none;
+}
+
+.sfb-b-viewswitch .sfb-btn {
+  flex: 1;
+}
+
+.sfb-b-viewswitch .sfb-btn:focus-visible,
+.sfb-b-empty-start:focus-visible,
+.sfb-b-tmpl-item:focus-visible,
+.sfb-b-tmpl-confirm .sfb-btn:focus-visible {
+  outline: 2px solid var(--sfb-accent);
+  outline-offset: 2px;
+}
+
+.sfb-b-empty-start {
+  align-self: flex-start;
+}
+
+.sfb-b-tmpl {
+  width: min(620px, 100%);
+}
+
+.sfb-b-tmpl-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.sfb-b-tmpl-heading {
+  margin: 8px 0 0;
+  font-size: 12px;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--sfb-muted);
+}
+
+.sfb-b-tmpl-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 8px;
+}
+
+.sfb-b-tmpl-item {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 40px;
+  padding: 8px 10px;
+  text-align: left;
+  white-space: normal;
+}
+
+.sfb-b-tmpl-name {
+  font-weight: 700;
+}
+
+.sfb-b-tmpl-blurb {
+  font-size: 12px;
+  color: var(--sfb-muted);
+}
+
+.sfb-b-tmpl-ask {
+  margin: 0;
+  font-weight: 700;
+}
+
+.sfb-b-tmpl-confirm {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+@media (pointer: coarse) {
+  .sfb-root.sfb-root.sfb-builder .sfb-b-viewswitch .sfb-btn,
+  .sfb-root.sfb-root.sfb-builder .sfb-b-empty-start,
+  .sfb-root.sfb-root.sfb-builder .sfb-b-tmpl-item,
+  .sfb-root.sfb-root.sfb-builder .sfb-b-tmpl-confirm .sfb-btn,
+  .sfb-root.sfb-root.sfb-builder .sfb-guide-btn,
+  .sfb-root.sfb-root.sfb-builder .sfb-guide-close {
+    min-height: 40px;
+  }
+}
+
+/* Phone layout: the account badge sits over the top-left corner of the builder, where the build
+   guide's progress dots start. Start the dots clear of it. */
+.sfb-root.sfb-mobile .sfb-guide-dots {
+  margin-left: 52px;
+}
+
+/* Phone layout: the parts drawer now carries tabs, the fit toggle and size chips above the list.
+   Give it more of the screen (the build guide and stats stay visible above it) and keep the
+   toggle slim, so at least two rows of parts show. */
+.sfb-root.sfb-builder.sfb-mobile .sfb-b-palette {
+  max-height: min(66vh, calc(100vh - var(--sab) - 68px - 150px));
+}
+.sfb-root.sfb-root.sfb-builder.sfb-mobile .sfb-b-fits {
+  min-height: 40px;
+  padding-top: 4px;
+  padding-bottom: 4px;
+}
+
+/* Builder header at laptop widths: with "Start from a rocket" and "Guide" in the row, the stats
+   were squeezed until their labels were cut off on both sides. */
+@media (max-width: 1500px) {
+  .sfb-root.sfb-root.sfb-builder:not(.sfb-mobile) .sfb-b-name {
+    width: 150px;
+  }
+
+  .sfb-root.sfb-root.sfb-builder:not(.sfb-mobile) .sfb-b-stats {
+    justify-content: safe center;
+    gap: 12px;
+    overflow: hidden;
+  }
+
+  .sfb-root.sfb-root.sfb-builder:not(.sfb-mobile) .sfb-b-top-actions {
+    gap: 4px;
+  }
+
+  .sfb-root.sfb-root.sfb-builder:not(.sfb-mobile) .sfb-b-top-actions .sfb-btn {
+    padding-left: 8px;
+    padding-right: 8px;
+    letter-spacing: 0.02em;
+  }
+}
+
+/* Between 761 and 940 px the builder header has two rows; the build guide follows the panels down. */
+@media (max-width: 940px) {
+  .sfb-root.sfb-root.sfb-builder:not(.sfb-mobile) > .sfb-guide {
+    top: 112px;
+  }
+}
+
+/* Short phones and landscape: the parts drawer gives its height to the list of parts first. */
+@media (max-height: 640px) {
+  .sfb-root.sfb-root.sfb-builder.sfb-mobile .sfb-b-recent {
+    display: none;
+  }
+}
+
+@media (max-height: 520px) {
+  .sfb-root.sfb-root.sfb-builder.sfb-mobile .sfb-b-sizes {
+    display: none;
+  }
+}
+
+/* Parts of the wrong width stay readable: dimmed, but not below a 4.5:1 contrast for their text. */
+.sfb-root.sfb-root.sfb-builder .is-misfit {
+  opacity: 0.72;
+}
+
+@media (max-width: 1360px) {
+  .sfb-root.sfb-root.sfb-builder:not(.sfb-mobile) .sfb-b-name {
+    flex-basis: 112px;
+  }
+
+  .sfb-root.sfb-root.sfb-builder:not(.sfb-mobile) .sfb-b-stats {
+    gap: 8px;
+  }
+
+  .sfb-root.sfb-root.sfb-builder:not(.sfb-mobile) .sfb-b-top-actions .sfb-btn {
+    padding-left: 6px;
+    padding-right: 6px;
+    font-size: 11px;
+    letter-spacing: 0;
+  }
+}
+
+/* Starter-rocket descriptions are sentences: ordinary case, not the buttons' capitals. */
+.sfb-root.sfb-root .sfb-b-tmpl-item .sfb-b-tmpl-blurb {
+  text-transform: none;
+  letter-spacing: 0.01em;
+  font-weight: 400;
+  line-height: 1.4;
 }

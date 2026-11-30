@@ -3,6 +3,7 @@
 
 import type { Motor } from '../types';
 import motorData from './motorData.json';
+import { EXTRA_MOTORS } from './motorsExtra';
 
 export type MotorCurve = [number, number][];
 
@@ -217,11 +218,11 @@ interface RawMotor extends Omit<Motor, 'curve'> {
   curve: number[][];
 }
 
-/** Certified thrust curves fetched from ThrustCurve.org by scripts/fetch-data.mjs. */
+/** Certified thrust curves fetched from ThrustCurve.org by scripts/fetch-data.mjs, plus the curves in motorsExtra.ts. */
 export const CERTIFIED_MOTORS: Motor[] = (motorData as unknown as RawMotor[]).map((m) => ({
   ...m,
   curve: m.curve.map(([t, f]) => [t, f] as [number, number]),
-}));
+})).concat(EXTRA_MOTORS);
 
 // ---------- Lookup ----------
 

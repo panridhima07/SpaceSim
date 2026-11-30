@@ -53,11 +53,17 @@ export const EOS09_MISSION: MissionDef = {
       // case uses a propellant "leak" that drains the PS3 grain in a few seconds. It cuts thrust
       // at the right time and stops the burn, but the mechanism is a different one: the real
       // motor lost pressure and thrust fell away, rather than losing propellant.
-      failures: [{ kind: 'leak', stage: 4, tank: 0, at: 360, rate: 5000 }],
+      // The cut is at 340 s, not 360 s: this simulated PSLV reaches PS4 with more energy than the
+      // real one (its nominal PS4 cuts off at T+867 s against the brochure's 1012 s), so a cut at
+      // 360 s is made up in orbit. 340 s is the latest of 320 / 340 / 360 s at which the simulated
+      // flight, like the real one, does not reach orbit.
+      failures: [{ kind: 'leak', stage: 4, tank: 0, at: 340, rate: 5000 }],
       note:
         'What really happened: PS1 and PS2 performed normally; PS3 lit, and about six minutes after liftoff its ' +
         'chamber pressure fell, so the stage could not finish its burn. The satellite was not delivered to orbit. ' +
-        'This case approximates it by draining PS3 propellant at 360 s after liftoff, which ends the burn at once. ' +
+        'This case approximates it by draining PS3 propellant at 340 s after liftoff, which ends the burn at once. ' +
+        'The cut is earlier than six minutes because the simulated vehicle has more spare propellant than the real one, ' +
+        'and a later cut is made up by PS4. ' +
         'The simulator cannot reproduce the pressure drop itself, because solid motors cannot be throttled or shut down.',
     },
     {
@@ -79,9 +85,16 @@ export const EOS09_MISSION: MissionDef = {
   // flight is straight south of east.
   ascent: {
     target: { perigeeAltitude: 529e3, apogeeAltitude: 529e3, inclinationDeg: 97.6, southward: true },
-    // Tuned by sweeping the kick on the simulator: 0 to 1 degrees miss the orbit (suborbital),
-    // 6 to 16 degrees all insert. 9 degrees is used.
-    pitchKickDeg: 9,
+    // Kick tuned (27 Nov 2026, after the vehicle masses in pslv.ts were set from sources) to the "Typical Flight Profile" in ISRO's PSLV-C61 brochure
+    // (https://www.isro.gov.in/media_isro/pdf/PSLVC61/PSLV_C61_EOS_09_Brochure.pdf, p.5): a 25 degree
+    // kick from 30 m/s at 2 deg/s flies 27.4 / 46.9 / 67.8 / 107.4 km at T+70 / 92 / 112 / 153 s
+    // against 26.4 / 46.7 / 69.5 / 115.5 km, with the fairing off at T+151.6 s (brochure 152.78 s).
+    // (The old 9 degree kick flew 33 / 60 / 91 / 151 km.) After that the paths part: ISRO's PSLV
+    // climbs steeply through PS2 (231.7 km at PS2 separation, here ~205 km) and carries less energy;
+    // this guidance flies the fuel-optimal flatter path, so PS4 finishes early with propellant left.
+    pitchKickDeg: 20,
+    kickSpeed: 30,
+    kickRateDegPerS: 2,
   },
   tMax: 3000,
   reference: [

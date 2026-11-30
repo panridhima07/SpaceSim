@@ -23,6 +23,31 @@ describe('builder/parts', () => {
     }
   });
 
+  it('keeps catalogue ids unique, every create() finite, and the new parts findable', () => {
+    const ids = PART_PRESETS.map((p) => p.presetId);
+    expect(new Set(ids).size).toBe(ids.length);
+    for (const preset of PART_PRESETS) {
+      const comp = preset.create();
+      expect(Number.isFinite(comp.length)).toBe(true);
+      expect(comp.length).toBeGreaterThanOrEqual(0);
+      expect(typeof comp.kind).toBe('string');
+      expect(comp.kind.length).toBeGreaterThan(0);
+    }
+    const added = [
+      'nose-conical-bt5', 'nose-parabolic-bt50', 'nose-ogive-bt55', 'nose-ogive-bt60', 'nose-ogive-bt70',
+      'tube-bt5-150', 'tube-bt55-200', 'tube-bt60-250', 'tube-bt70-450',
+      'trans-bt5-bt20', 'trans-bt55-bt60', 'trans-bt60-bt70', 'trans-boattail-bt60',
+      'fins-trap-4-bt55', 'fins-ellip-4-bt60', 'fins-clipped-delta-3', 'fins-swept-3-bt20',
+      'chute-20cm', 'chute-120cm', 'streamer-3x75',
+      'mass-nose-weight-20g', 'mass-gps-25g', 'mass-camera-50g',
+      'ring-centering-bt80-29', 'ring-centering-54-38', 'ring-bulkhead-bt55', 'ring-bulkhead-bt80',
+      'mount-24mm-c11', 'mount-29mm-h128', 'mount-38mm-h125',
+    ];
+    for (const id of added) {
+      expect(findPreset(id)?.presetId).toBe(id);
+    }
+  });
+
   it('creates fresh instances on each create() call', () => {
     const preset = findPreset('tube-bt50-240')!;
     const a = preset.create();

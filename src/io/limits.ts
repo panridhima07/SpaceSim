@@ -249,6 +249,24 @@ function sanitizeMotor(raw: unknown): MotorRef | undefined {
   };
 }
 
+const MAX_CATALOG = 80;
+
+function cleanCatalogStr(v: unknown): string {
+  // eslint-disable-next-line no-control-regex
+  return typeof v === 'string' ? v.replace(/[\u0000-\u001F\u007F-\u009F]/g, '').trim().slice(0, MAX_CATALOG) : '';
+}
+
+/** Catalogue part from an .ork <preset> or stored JSON: cleaned strings, or undefined when empty or malformed. */
+export function cleanCatalog(raw: unknown): { manufacturer: string; partNo: string; type?: string } | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const manufacturer = cleanCatalogStr(r.manufacturer);
+  const partNo = cleanCatalogStr(r.partNo);
+  if (!manufacturer && !partNo) return undefined;
+  const type = cleanCatalogStr(r.type);
+  return { manufacturer, partNo, ...(type ? { type } : {}) };
+}
+
 export function sanitizeExternal(raw: unknown, warnings: string[]): ExternalComponent | null {
   if (!raw || typeof raw !== 'object') {
     warnings.push('Dropped an invalid external part entry.');
@@ -268,6 +286,7 @@ export function sanitizeExternal(raw: unknown, warnings: string[]): ExternalComp
     ...(cgOverride !== undefined ? { cgOverride: clampOffset(cgOverride) } : {}),
     ...(isFiniteNum(p.color) ? { color: clampRange(Math.round(p.color), 0, 0xffffff) } : {}),
     ...(typeof p.finish === 'string' ? { finish: p.finish.slice(0, 32) } : {}),
+    ...(cleanCatalog(p.catalog) ? { catalog: cleanCatalog(p.catalog) } : {}),
   };
 
   if (kind === 'nosecone') {
@@ -366,6 +385,7 @@ export function sanitizeInternal(raw: unknown, parentOuter: number, warnings: st
     ...(cgOverride !== undefined ? { cgOverride: clampOffset(cgOverride) } : {}),
     ...(isFiniteNum(p.color) ? { color: clampRange(Math.round(p.color), 0, 0xffffff) } : {}),
     ...(typeof p.finish === 'string' ? { finish: p.finish.slice(0, 32) } : {}),
+    ...(cleanCatalog(p.catalog) ? { catalog: cleanCatalog(p.catalog) } : {}),
   };
 
   if (kind === 'finset') {

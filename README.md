@@ -1,12 +1,31 @@
-# ASTRA — Rocket Builder & Spaceflight Simulator
+# ASTRA: Rocket Builder & Spaceflight Simulator
 
-Build a rocket, see it in 3D on a launch pad, fly it with a 6-DOF physics sim, and get a list of where and when the design fails. Import OpenRocket (`.ork`) designs or build from parts, fly real-vehicle missions (LVM3, Falcon 9, PSLV), and go on to the Moon. One codebase, two builds: a website and an Android app.
+ASTRA lets you build a rocket from real parts, see it in 3D on a launch pad, fly it with a 6-DOF physics simulation, and get a flaw report that says where and when the design fails. You can also import existing designs, fly real-vehicle missions, and take a lander all the way to the Moon. Design, fly, read the report, tweak, refly.
 
-**Live:** https://astra-spaceflight.vercel.app
+Started at the ASTRA 2026 hackathon.
 
-Judge demo guide: [docs/DEMO.md](docs/DEMO.md). Third-party licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md).
+## Features
 
-Built for ASTRA 2026 (ANTERiX, VIT Bhopal). Plan and validation numbers: [docs/PLAN.md](docs/PLAN.md). Round-by-round log: [docs/PROGRESS.md](docs/PROGRESS.md).
+- Rocket builder with real parts, snapping, undo history, saved designs and a first-run tutorial
+- Catalogue of 81 standard parts: nose cones, body tubes, transitions and boat tails, fin sets, motor mounts, recovery, payload masses and rings
+- OpenRocket (`.ork`) and RockSim (`.rkt` designs, `.rse` motor files) import, plus `.ork` export and 3D model export (GLB, STL, OBJ)
+- Imported parts are matched to the catalogue: the import notice counts standard parts, and the part editor can set a near-standard part to the standard size (length, mass and colour are kept)
+- 6-DOF flight simulation with a flaw report: timestamped problems and a list of fixes
+- Real missions: LVM3 / Chandrayaan-3, Falcon 9 / Starlink, PSLV / EOS-09, with failure injection and mission health
+- Mission graphics: Falcon 9 grid fins and landing legs, stages, boosters and fairing halves that separate in motion, plumes by propellant (solid, kerolox, hydrolox, hypergolic) and altitude, and a breakup fireball
+- Moon landing: one continuous flight from the pad to touchdown, with a manual or automatic powered descent
+- Moon page views: the launch starts close up on the LVM3 at its pad, with a launch tower, and the camera pulls back to orbit. At the Moon the camera flies down from orbit to the lander. Earth has an atmosphere rim, and the lander raises dust near the ground
+- Guest mode: use the app without signing in
+- Cloud save: signed-in users save designs to Supabase
+
+## Links
+
+- Live site: https://astra-spaceflight.vercel.app
+- [Privacy policy](privacy.html) | [Terms](terms.html) | [Support](support.html)
+- Plan and validation numbers: [docs/PLAN.md](docs/PLAN.md); progress log: [docs/PROGRESS.md](docs/PROGRESS.md)
+- Third-party licences: [THIRD_PARTY_NOTICES.md](THIRD_PARTY_NOTICES.md)
+
+**Platforms:** web, Android (Google Play coming), iOS project in `ios/`.
 
 ## Goal
 
@@ -52,7 +71,7 @@ Status as of 26 Nov 2026. Only the deploy item is ticked: each other item bundle
 
 **Builder and import**
 - Parts-based rocket builder with snapping, undo history, saved designs, challenges, a first-run tutorial, and a friendlier part-description layer.
-- `.ork` import and export, RockSim import (`.rkt`, `.rse`), plus `.json`, `.eng` motor files and `.xml` (`src/io/importer.ts`), 3D model export (GLB, STL, OBJ), and share links (`src/io/`, `src/builder/`).
+- `.ork` import and export, RockSim import (`.rkt` designs, `.rse` motor files), `.json` ASTRA designs, `.eng` motor files, `.xml` OpenRocket files (`src/io/importer.ts`), 3D model export (GLB, STL, OBJ), and share links (`src/io/`, `src/builder/`).
 - Flaw analyzer with timestamps and a list of fixes; motor library with certified thrust curves.
 
 **Cloud and server**

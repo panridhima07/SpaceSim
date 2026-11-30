@@ -102,7 +102,15 @@ function str(el: XNode, name: string): string | undefined {
 function num(el: XNode, name: string): number | undefined {
   const t = str(el, name);
   if (t === undefined) return undefined;
-  const v = Number(t);
+  // Accept a decimal comma ("0,5") as the .ork importer does: one comma, no dot, short, and not a
+  // thousands group ("1,234", "12,500"), which stays unparsable as before.
+  const commaDecimal =
+    t.length <= 12 &&
+    t.split(',').length === 2 &&
+    !t.includes('.') &&
+    /^[-+]?\d*,\d+(e[-+]?\d+)?$/i.test(t) &&
+    !/^[-+]?[1-9]\d{0,2},\d{3}$/.test(t);
+  const v = Number(commaDecimal ? t.replace(',', '.') : t);
   return Number.isFinite(v) ? v : undefined;
 }
 
@@ -127,7 +135,7 @@ function findFirstTag(doc: XDoc, name: string): XNode | undefined {
 
 // ---------- Unit & property helpers ----------
 
-/** Convert RockSim mm to m, clamped >= 0. */
+/** Convert RockSim mm to m, clamped >= 0. `fallback` is used as given, so pass it in metres. */
 function mmToM(mm: number | undefined, fallback = 0): number {
   if (mm === undefined || !Number.isFinite(mm)) return fallback;
   return clampLength(mm / 1000);
@@ -194,10 +202,10 @@ function placeChild(el: XNode, parentX: number, parentLen: number, childLen: num
 
 function makeNoseCone(el: XNode, x: number): NoseCone {
   const length = mmToM(num(el, 'Len'), 0.1);
-  const baseRadius = clampRadius(mmToM(num(el, 'BaseDia'), 50) / 2);
+  const baseRadius = clampRadius(mmToM(num(el, 'BaseDia'), 0.05) / 2);
   const construction = num(el, 'ConstructionType');
   const wallMm = num(el, 'WallThickness');
-  const thickness = construction === 0 ? 0 : mmToM(wallMm, 2);
+  const thickness = construction === 0 ? 0 : mmToM(wallMm, 0.002);
   const shapeCode = Math.round(num(el, 'ShapeCode') ?? 1);
   const shape: NoseShape = ROCKSIM_SHAPES[shapeCode] ?? 'ogive';
   const shapeParam = num(el, 'ShapeParameter') ?? (shape === 'power' || shape === 'parabolic' || shape === 'haack' ? 0.5 : 0);
@@ -220,8 +228,8 @@ function makeNoseCone(el: XNode, x: number): NoseCone {
 
 function makeBodyTube(el: XNode, x: number): BodyTube {
   const length = mmToM(num(el, 'Len'), 0.2);
-  const outerRadius = clampRadius(mmToM(num(el, 'OD'), 50) / 2);
-  const innerRadius = clampRadius(mmToM(num(el, 'ID'), 48) / 2);
+  const outerRadius = clampRadius(mmToM(num(el, 'OD'), 0.05) / 2);
+  const innerRadius = clampRadius(mmToM(num(el, 'ID'), 0.048) / 2);
   const thickness = innerRadius > 0 && innerRadius < outerRadius
     ? outerRadius - innerRadius
     : Math.min(outerRadius * 0.1, 0.0015);
@@ -242,10 +250,10 @@ function makeBodyTube(el: XNode, x: number): BodyTube {
 
 function makeTransition(el: XNode, x: number): Transition {
   const length = mmToM(num(el, 'Len'), 0.05);
-  const foreRadius = clampRadius(mmToM(num(el, 'FrontDia'), 50) / 2);
-  const aftRadius = clampRadius(mmToM(num(el, 'RearDia'), 50) / 2);
+  const foreRadius = clampRadius(mmToM(num(el, 'FrontDia'), 0.05) / 2);
+  const aftRadius = clampRadius(mmToM(num(el, 'RearDia'), 0.05) / 2);
   const construction = num(el, 'ConstructionType');
-  const thickness = Math.min(Math.max(foreRadius, aftRadius), construction === 0 ? 0 : mmToM(num(el, 'WallThickness'), 2));
+  const thickness = Math.min(Math.max(foreRadius, aftRadius), construction === 0 ? 0 : mmToM(num(el, 'WallThickness'), 0.002));
   const shapeCode = Math.round(num(el, 'ShapeCode') ?? 0);
   const shape = shapeCode === 0 ? undefined : ROCKSIM_SHAPES[shapeCode];
   const color = colorOf(el);
@@ -312,7 +320,7 @@ function makeFinSet(el: XNode, parentX: number, parentLen: number, bodyRadius: n
 
   const tipChord = mmToM(num(el, 'TipChord'), rootChord * 0.5);
   const sweepLength = clampOffset((num(el, 'SweepDistance') ?? 0) / 1000);
-  const thickness = clampRadius(mmToM(num(el, 'Thickness'), 2));
+  const thickness = clampRadius(mmToM(num(el, 'Thickness'), 0.002));
   const cant = clampRange((num(el, 'CantAngle') ?? 0) * DEG, -Math.PI, Math.PI);
   const shapeCode = Math.round(num(el, 'ShapeCode') ?? 0);
   const finShape: FinSet['finShape'] = isCustom && points
@@ -347,8 +355,8 @@ function makeFinSet(el: XNode, parentX: number, parentLen: number, bodyRadius: n
 
 function makeInnerTube(el: XNode, parentX: number, parentLen: number): InnerTube {
   const length = mmToM(num(el, 'Len'), 0.07);
-  const outerRadius = clampRadius(mmToM(num(el, 'OD'), 20) / 2);
-  const innerRadius = clampRadius(mmToM(num(el, 'ID'), 18) / 2);
+  const outerRadius = clampRadius(mmToM(num(el, 'OD'), 0.02) / 2);
+  const innerRadius = clampRadius(mmToM(num(el, 'ID'), 0.018) / 2);
   const thickness = innerRadius > 0 && innerRadius < outerRadius
     ? outerRadius - innerRadius
     : Math.min(outerRadius * 0.1, 0.001);
@@ -373,7 +381,7 @@ function makeInnerTube(el: XNode, parentX: number, parentLen: number): InnerTube
 
 function makeRing(el: XNode, tag: string, parentX: number, parentLen: number, bodyRadius: number): Ring {
   const length = mmToM(num(el, 'Len'), 0.005);
-  const outerRadius = clampRadius(mmToM(num(el, 'OD'), bodyRadius * 2000) / 2);
+  const outerRadius = clampRadius(mmToM(num(el, 'OD'), bodyRadius * 2) / 2);
   const innerRadius = Math.min(outerRadius, mmToM(num(el, 'ID'), 0) / 2);
   const x = placeChild(el, parentX, parentLen, length, 0);
 

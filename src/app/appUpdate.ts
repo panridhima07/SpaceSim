@@ -24,6 +24,8 @@ export const DEFAULT_UPDATE_FEED = 'https://api.github.com/repos/panridhima07/Sp
 export const DEFAULT_DOWNLOAD_PREFIX = 'https://github.com/panridhima07/SpaceSim/releases/';
 
 const CHECK_INTERVAL_MS = 6 * 60 * 60 * 1000;
+/** After a rejected or failed response (rate limit, server error) the next try is this soon. */
+const ERROR_RETRY_MS = 60 * 60 * 1000;
 const KEY_LAST_CHECK = 'astra-update-last-check';
 const KEY_DISMISSED = 'astra-update-dismissed';
 const KEY_FOUND = 'astra-update-found';
@@ -181,7 +183,7 @@ function showBanner(update: AppUpdate, canInstall: boolean): void {
  */
 export async function checkForAppUpdate(): Promise<void> {
   try {
-    if (!Capacitor.isNativePlatform()) return;
+    if (!Capacitor.isNativePlatform() || Capacitor.getPlatform() !== 'android') return;
     const info = await nativeInfo();
     if (info?.play) return;
     const feed = feedUrl();
@@ -197,7 +199,7 @@ export async function checkForAppUpdate(): Promise<void> {
 
     const now = Date.now();
     const last = Number(localStorage.getItem(KEY_LAST_CHECK));
-    if (Number.isFinite(last) && last > 0 && now - last < CHECK_INTERVAL_MS) {
+    if (Number.isFinite(last) && last > 0 && now - last >= 0 && now - last < CHECK_INTERVAL_MS) {
       offer(rememberedUpdate(localStorage.getItem(KEY_FOUND), local, prefix));
       return;
     }
@@ -210,7 +212,14 @@ export async function checkForAppUpdate(): Promise<void> {
       connectTimeout: 8000,
       readTimeout: 8000,
     });
-    if (res.status !== 200) return;
+    if (res.status !== 200) {
+      // Stamp the check as if it ran CHECK_INTERVAL_MS - ERROR_RETRY_MS ago, so the "too soon"
+      // test above passes again once ERROR_RETRY_MS has gone by.
+      const stamp = ERROR_RETRY_MS >= CHECK_INTERVAL_MS ? now : now - CHECK_INTERVAL_MS + ERROR_RETRY_MS;
+      localStorage.setItem(KEY_LAST_CHECK, String(stamp));
+      offer(rememberedUpdate(localStorage.getItem(KEY_FOUND), local, prefix));
+      return;
+    }
     localStorage.setItem(KEY_LAST_CHECK, String(now));
     const data: unknown = typeof res.data === 'string' ? JSON.parse(res.data) : res.data;
     const update = updateFromRelease(data, local, prefix);

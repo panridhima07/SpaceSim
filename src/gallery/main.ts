@@ -9,6 +9,7 @@ import { PART_ICONS, PART_LABELS, partKey, type PartKindKey } from '../render/pa
 import { PART_TIERS, type PartTier } from '../render/parts/types';
 import { parseOrkXml } from '../ork/parser';
 import { MOCK_CASES } from '../validate/mockOrk';
+import { mountCatalogue } from './catalogue';
 
 const R = 0.025;
 const base = { id: 'p', name: 'part', density: 0 };
@@ -49,6 +50,9 @@ const SAMPLES: { key: PartKindKey; label?: string; part: Component; cutaway?: bo
   { key: 'parachute', label: 'Streamer', cutaway: true, part: { ...base, name: 'Streamer', kind: 'parachute', x: 0, length: 0.06, diameter: 0.1, cd: 0.3, deployEvent: 'apogee', deployAltitude: 0, deployDelay: 0, mass: 0.01 } },
 ];
 
+// The catalogue mounts first (its first cards are queued for the next frame); the 3D stills
+// are slow and synchronous, so they start after that frame has painted.
+function buildGallery(): void {
 const W = 440;
 const H = 300;
 const renderer = new THREE.WebGLRenderer({ antialias: true, preserveDrawingBuffer: true });
@@ -161,3 +165,7 @@ wholeNames.forEach((name, i) => {
   rowEl.append(fig);
   disposeGroup(group);
 });
+}
+
+mountCatalogue(document.getElementById('catalogue') as HTMLElement);
+requestAnimationFrame(() => setTimeout(buildGallery, 0));

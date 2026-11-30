@@ -1,9 +1,14 @@
 {
   "appId": "com.astra.spaceflightbuilder",
-  "appName": "Space Flight Builder",
+  "appName": "ASTRA Spaceflight",
   "webDir": "dist",
   "android": {
-    "backgroundColor": "#101c30"
+    "backgroundColor": "#101c30",
+    "includePlugins": [
+      "@capacitor/app",
+      "@capacitor/browser",
+      "@capgo/capacitor-updater"
+    ]
   },
   "plugins": {
     "SystemBars": {
@@ -19,5 +24,10 @@
       "autoDeleteFailed": true,
       "autoDeletePrevious": true
     }
+  },
+  "ios": {
+    "backgroundColor": "#101c30",
+    "contentInset": "never",
+    "scheme": "ASTRA Spaceflight"
   }
 }

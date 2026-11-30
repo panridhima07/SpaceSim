@@ -5,6 +5,7 @@
 
 import {
   aftRadiusOf,
+  createEmptyDesign,
   findPart,
   foreRadiusOf,
   innerRadiusOf,
@@ -15,7 +16,6 @@ import {
 import {
   MATERIALS,
   PART_CATEGORIES,
-  PART_PRESETS,
   type AnchorMode,
   type PartCategory,
   type PartPreset,
@@ -26,14 +26,29 @@ import {
   friendlyName,
   friendlyPart,
   iconSvg,
-  matchesSearch,
   type FriendlyPart,
 } from '../builder/friendly';
+import {
+  countByCategory,
+  filterPresets,
+  fitsDesign,
+  loadRecentIds,
+  pushRecentId,
+  recentPresets,
+  saveRecentIds,
+} from '../builder/paletteNav';
+import { matchPreset } from '../builder/presetMatch';
+import { standardShapePatch } from '../builder/standardize';
 import type { SnapPoint } from '../builder/snap';
 import { partThumbSvg } from '../builder/partThumb';
 import type { SavedDesign } from '../builder/storage';
 import { CHALLENGES } from '../builder/challenges';
 import { IMPORT_ACCEPT } from '../io/importer';
+import { isCoarsePointer, onBack } from './native';
+import { createBuilderGuide, setBuilderGuideHidden } from './builderGuide';
+import { createBuilderOutline } from './builderOutline';
+import { buildOutline } from '../builder/outline';
+import { ROCKET_TEMPLATES, type RocketTemplate } from '../builder/templates';
 import { EXPORT_FORMATS, type ExportFormat } from '../io/exporter';
 import type {
   BodyTube,
@@ -88,9 +103,13 @@ export interface BuilderUICallbacks {
   onToggleCutaway(on: boolean): void;
   onFrameCamera(): void;
   onGoToPad(): void;
+  /** Android Back with nothing open in the builder: go to the previous screen. True when handled. Default: go to the pad. */
+  onBack?(): boolean;
   onMission?(): void;
   onSaveDesign(): void;
   onLoadSavedDesign(design: Design): void;
+  /** A starter rocket picked from the "Start from a rocket" dialog. Replaces the current rocket (undoable). */
+  onLoadTemplate?(design: Design): void;
   onDeleteSavedDesign(id: string): void;
   onExport(format: ExportFormat): void;
   onCopyShareLink(): void;
@@ -129,7 +148,12 @@ export interface BuilderUI {
 const MOBILE_QUERY = '(max-width: 760px), (max-height: 500px) and (pointer: coarse)';
 const NOSE_SHAPES: readonly NoseShape[] = ['ogive', 'conical', 'ellipsoid', 'parabolic', 'power', 'haack'];
 const TUTORIAL_KEY = 'sfb.builder.tutorial.v2';
-const FITS_KEY = 'sfb.builder.fitsOnly.v1';
+const STACK_VIEW_KEY = 'sfb.builder.stackView';
+const TEMPLATE_LEVELS: readonly { level: RocketTemplate['level']; heading: string }[] = [
+  { level: 'first', heading: 'Your first rocket' },
+  { level: 'next', heading: 'Next steps' },
+  { level: 'advanced', heading: 'Advanced' },
+];
 const DRAG_START_PX = 6;
 const PART_SWATCHES: readonly { label: string; hex: number }[] = [
   { label: 'White', hex: 0xf2f1ec },
@@ -186,6 +210,18 @@ function nearestMaterialDensity(density: number): string {
 
 export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks): BuilderUI {
   const root = h('div', 'sfb-root sfb-builder sfb-hidden');
+  /** Finger-first device (coarse pointer or the phone layout): say "tap", not "click"/"drag". */
+  const touchUi = (): boolean => isCoarsePointer() || root.classList.contains('sfb-mobile');
+
+  // Small toast for phones, where title tooltips never show.
+  const toastBox = h('div', 'sfb-toasts');
+  function toast(msg: string): void {
+    const t = h('div', 'sfb-toast sfb-toast-wrap', msg);
+    toastBox.append(t);
+    while (toastBox.children.length > 2) toastBox.firstElementChild?.remove();
+    window.setTimeout(() => t.classList.add('is-leaving'), 2850);
+    window.setTimeout(() => t.remove(), 3000);
+  }
 
   // ===== Top bar: name, live engineering stats, undo/redo, Go to pad =====
   const topBar = h('header', 'sfb-panel sfb-b-top');
@@ -204,9 +240,14 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
 
   const statsEl = h('div', 'sfb-b-stats');
   const makeStat = (label: string): { el: HTMLElement; val: HTMLElement } => {
-    const wrap = h('div', 'sfb-b-stat');
+    const wrap = h('button', 'sfb-b-stat');
+    wrap.type = 'button';
     const val = h('span', 'sfb-b-stat-v', '—');
     wrap.append(h('span', 'sfb-b-stat-k', label), val);
+    // Touch screens have no hover, so a tap shows the explanation the tooltip would.
+    wrap.addEventListener('click', () => {
+      if (isCoarsePointer() && wrap.title) toast(wrap.title);
+    });
     statsEl.append(wrap);
     return { el: wrap, val };
   };
@@ -276,7 +317,17 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
   padBtn.title = 'Take this rocket to the launch pad';
   padBtn.addEventListener('click', () => cb.onGoToPad());
 
-  topActions.append(undoBtn, redoBtn, filesBtn, exportBtn, chalBtn, msnBtn, padBtn);
+  const startBtn = h('button', 'sfb-btn', 'Start from a rocket');
+  startBtn.type = 'button';
+  startBtn.title = 'Begin with a ready-made rocket that flies';
+  startBtn.addEventListener('click', () => openTemplateDialog());
+
+  const guideBtn = h('button', 'sfb-btn', 'Guide');
+  guideBtn.type = 'button';
+  guideBtn.title = 'Show or hide the "what to do next" strip';
+  setPressed(guideBtn, true);
+
+  topActions.append(undoBtn, redoBtn, startBtn, guideBtn, filesBtn, exportBtn, chalBtn, msnBtn, padBtn);
 
   // ===== Floating view bar (bottom centre): everything a trackpad cannot do easily =====
   const viewBar = h('div', 'sfb-panel sfb-b-viewbar');
@@ -298,8 +349,7 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
     'Mirror (M): side parts like fins go on as a matching left-and-right pair. Also mirrors the selected fins.';
   setPressed(mirrorBtn, false);
   mirrorBtn.addEventListener('click', () => {
-    mirrorOn = !mirrorOn;
-    setPressed(mirrorBtn, mirrorOn);
+    showMirror(!mirrorOn);
     cb.onToggleMirror?.(mirrorOn);
   });
 
@@ -343,6 +393,12 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
       searchQuery = '';
       searchInput.blur();
       renderPalette();
+    } else if (e.key === 'ArrowDown') {
+      const first = partList.querySelector<HTMLElement>('button.sfb-b-part-card');
+      if (first) {
+        e.preventDefault();
+        first.focus();
+      }
     }
   });
   searchWrap.append(searchInput);
@@ -351,6 +407,17 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
   const catBar = h('div', 'sfb-b-cats');
   catBar.setAttribute('role', 'tablist');
   const catButtons = new Map<PartCategory | 'all', HTMLButtonElement>();
+  const catCounts = new Map<PartCategory | 'all', HTMLElement>();
+  const catLabels = new Map<PartCategory | 'all', string>();
+  // A size chip only makes sense inside the category it was picked in.
+  let widthFilter: number | null = null;
+
+  function showCategory(key: PartCategory | 'all'): void {
+    if (activeCat !== key) widthFilter = null;
+    activeCat = key;
+    partList.scrollTop = 0;
+    renderPalette();
+  }
 
   const addCatBtn = (key: PartCategory | 'all', label: string, help: string): void => {
     const btn = h('button', 'sfb-b-cat');
@@ -359,48 +426,90 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
     btn.setAttribute('role', 'tab');
     const ico = h('span', 'sfb-b-cat-ico');
     ico.innerHTML = iconSvg(key, 18);
-    btn.append(ico, h('span', 'sfb-b-cat-label', label));
-    btn.addEventListener('click', () => {
-      activeCat = key;
-      partList.scrollTop = 0;
-      renderPalette();
-    });
+    const count = h('span', 'sfb-b-cat-count');
+    count.setAttribute('aria-hidden', 'true');
+    btn.append(ico, h('span', 'sfb-b-cat-label', label), count);
+    btn.addEventListener('click', () => showCategory(key));
     catButtons.set(key, btn);
+    catCounts.set(key, count);
+    catLabels.set(key, label);
     catBar.append(btn);
   };
   addCatBtn('all', 'All', 'Every part');
   for (const c of PART_CATEGORIES) addCatBtn(c, FRIENDLY_CATEGORY[c], CATEGORY_HELP[c]);
 
   // "Fits my rocket": hide parts that are the wrong width for what is already built.
-  let fitsOnly = true;
-  try {
-    fitsOnly = globalThis.localStorage?.getItem(FITS_KEY) !== '0';
-  } catch {
-    /* ignore */
-  }
-  let fitsFn: ((preset: PartPreset) => boolean) | null = null;
-  // presetId -> fits, valid for the current rocket signature (cleared in render()).
+  // Until the user flips it, it is on once the rocket has a part and off for an empty one.
+  let fitsOverride: boolean | null = null;
+  let palDesign: Design = createEmptyDesign();
+  let palSelectedId: string | null = null;
+  const fitsOn = (): boolean => fitsOverride ?? palDesign.stack.length > 0;
+  // presetId -> fits, valid for the current rocket and selection (cleared in render()).
   const fitCache = new Map<string, boolean>();
+  // The host's own snap-based check. With nothing selected it is a second opinion that
+  // must agree; with a part selected, joining to that part counts and fitsDesign decides.
+  let hostFits: ((preset: PartPreset) => boolean) | null = null;
+  const fitOf = (preset: PartPreset): boolean => {
+    let v = fitCache.get(preset.presetId);
+    if (v === undefined) {
+      // An empty rocket can start with any end-to-end part, whatever the host's snap check says.
+      const canStart = palDesign.stack.length === 0 && preset.placement === 'external';
+      const hostOk = hostFits && palSelectedId === null && !canStart ? hostFits(preset) : true;
+      v = hostOk && fitsDesign(preset, palDesign, palSelectedId);
+      fitCache.set(preset.presetId, v);
+    }
+    return v;
+  };
   const fitsBtn = h('button', 'sfb-b-fits');
   fitsBtn.type = 'button';
   fitsBtn.title = 'Only show parts that are the right width for your rocket';
-  fitsBtn.setAttribute('role', 'switch');
-  fitsBtn.append(h('span', 'sfb-b-fits-box'), h('span', '', 'Only parts that fit'));
+  fitsBtn.append(h('span', 'sfb-b-fits-box'), h('span', '', 'Fits my rocket'));
   const setFitsOnly = (on: boolean): void => {
-    fitsOnly = on;
-    try {
-      globalThis.localStorage?.setItem(FITS_KEY, on ? '1' : '0');
-    } catch {
-      /* ignore */
-    }
+    fitsOverride = on;
     renderPalette();
   };
-  fitsBtn.addEventListener('click', () => setFitsOnly(!fitsOnly));
+  fitsBtn.addEventListener('click', () => setFitsOnly(!fitsOn()));
+
+  // Size chips (widths present in the open category), most recent parts, then the list.
+  const sizeRow = h('div', 'sfb-b-sizes sfb-hidden');
+  sizeRow.setAttribute('role', 'group');
+  sizeRow.setAttribute('aria-label', 'Filter by width');
+  const recentRow = h('div', 'sfb-b-recent sfb-hidden');
+  recentRow.setAttribute('role', 'group');
+  recentRow.setAttribute('aria-label', 'Recently used parts');
+  let recentIds: string[] = loadRecentIds();
+  const noteUsed = (preset: PartPreset): void => {
+    recentIds = pushRecentId(recentIds, preset.presetId);
+    saveRecentIds(recentIds);
+  };
+  // Groups the user folded away; remembered for the session, per category.
+  const collapsedGroups = new Set<string>();
+  // One element per part, reused between renders so typing in the search box only
+  // re-attaches cards instead of rebuilding them.
+  const cardCache = new Map<string, HTMLButtonElement>();
 
   const partList = h('div', 'sfb-b-part-list');
   const paletteNote = h('div', 'sfb-b-pal-note sfb-hidden');
+  paletteNote.setAttribute('role', 'status');
   let activePlacingId: string | null = null;
   let suppressCardClick = false;
+
+  /** Click / tap / Enter on a part: start placing it, or cancel if it is already being placed. */
+  function activatePreset(preset: PartPreset): void {
+    if (activePlacingId === preset.presetId) {
+      cb.onCancelPlace();
+    } else {
+      setMobileDrawer('none');
+      // Only parts that actually got placed (or are being placed) count as recently used;
+      // a "Cannot place" refusal leaves neither a new design nor an active placement.
+      const before = palDesign;
+      cb.onStartPlace(preset);
+      if (activePlacingId === preset.presetId || palDesign !== before) {
+        noteUsed(preset);
+        renderRecent();
+      }
+    }
+  }
 
   function isOverStage(clientX: number, clientY: number): boolean {
     const el = typeof document.elementFromPoint === 'function' ? document.elementFromPoint(clientX, clientY) : null;
@@ -441,7 +550,12 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
       setTimeout(() => {
         suppressCardClick = false;
       }, 0);
-      if (cb.onDropPreset) cb.onDropPreset(e.clientX, e.clientY, isOverStage(e.clientX, e.clientY));
+      const over = isOverStage(e.clientX, e.clientY);
+      if (over) {
+        noteUsed(preset);
+        renderRecent();
+      }
+      if (cb.onDropPreset) cb.onDropPreset(e.clientX, e.clientY, over);
       else cb.onDragEndPreset();
     };
     const onCancel = (): void => {
@@ -459,129 +573,252 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
     window.addEventListener('keydown', onKey, true);
   }
 
-  function makeCard(preset: PartPreset, fits: boolean): HTMLButtonElement {
-    const f = friendlyOf(preset);
-    const card = h(
-      'button',
-      `sfb-b-part-card${activePlacingId === preset.presetId ? ' is-placing' : ''}${fits ? '' : ' is-misfit'}`,
-    );
-    card.type = 'button';
-    card.dataset.presetId = preset.presetId;
-    card.title = `${preset.label} — ${preset.subtitle}\n${
-      fits ? 'Click to add it, or drag it onto the rocket.' : 'Wrong width for this rocket: it will need an adapter.'
+  function cardTitle(preset: PartPreset, fits: boolean): string {
+    return `${preset.label} — ${preset.subtitle}\n${
+      fits
+        ? touchUi()
+          ? 'Tap to add it.'
+          : 'Click to add it, or drag it onto the rocket.'
+        : 'Wrong width for this rocket: it will need an adapter.'
     }`;
-    const ico = h('span', 'sfb-b-part-ico');
-    ico.innerHTML = partThumbSvg(preset, 26);
-    const text = h('span', 'sfb-b-part-text');
-    text.append(h('span', 'sfb-b-part-name', f.name), h('span', 'sfb-b-part-sub', f.detail));
-    card.append(ico, text);
-    if (f.size) {
-      const badge = h('span', 'sfb-b-part-size', f.size);
-      badge.title = preset.diameterMm ? `${preset.diameterMm} mm wide` : '';
-      card.append(badge);
-    }
-    card.addEventListener('click', () => {
-      if (suppressCardClick) return;
-      if (activePlacingId === preset.presetId) {
-        cb.onCancelPlace();
-      } else {
-        setMobileDrawer('none');
-        cb.onStartPlace(preset);
+  }
+
+  /** One card per part, built once and reused; only its state classes change per render. */
+  function cardFor(preset: PartPreset, fits: boolean): HTMLButtonElement {
+    let card = cardCache.get(preset.presetId);
+    if (!card) {
+      const f = friendlyOf(preset);
+      card = h('button', 'sfb-b-part-card');
+      card.type = 'button';
+      card.dataset.presetId = preset.presetId;
+      const ico = h('span', 'sfb-b-part-ico');
+      ico.innerHTML = partThumbSvg(preset, 26);
+      const text = h('span', 'sfb-b-part-text');
+      text.append(h('span', 'sfb-b-part-name', f.name), h('span', 'sfb-b-part-sub', f.detail));
+      card.append(ico, text);
+      if (f.size) {
+        const badge = h('span', 'sfb-b-part-size', f.size);
+        badge.title = preset.diameterMm ? `${preset.diameterMm} mm wide` : '';
+        card.append(badge);
       }
-    });
-    card.addEventListener('pointerdown', (e) => {
-      if (e.button !== 0 || e.pointerType === 'touch') return;
-      armCardDrag(preset, e);
-    });
-    // The pointer drag above replaces the browser's own drag-and-drop.
-    card.addEventListener('dragstart', (e) => e.preventDefault());
+      // Enter and Space on a focused card arrive here as a click.
+      card.addEventListener('click', () => {
+        if (suppressCardClick) return;
+        activatePreset(preset);
+      });
+      card.addEventListener('pointerdown', (e) => {
+        if (e.button !== 0 || e.pointerType === 'touch') return;
+        armCardDrag(preset, e);
+      });
+      // The pointer drag above replaces the browser's own drag-and-drop.
+      card.addEventListener('dragstart', (e) => e.preventDefault());
+      cardCache.set(preset.presetId, card);
+    }
+    card.classList.toggle('is-placing', activePlacingId === preset.presetId);
+    card.classList.toggle('is-misfit', !fits);
+    card.title = cardTitle(preset, fits);
     return card;
   }
 
+  /** "Recently used": a scrolling row of small buttons above the list; hidden when empty. */
+  function renderRecent(): void {
+    const list = searchQuery === '' ? recentPresets(recentIds) : [];
+    recentRow.textContent = '';
+    recentRow.classList.toggle('sfb-hidden', list.length === 0);
+    if (list.length === 0) return;
+    recentRow.append(h('span', 'sfb-b-recent-label', 'Recently used'));
+    for (const p of list) {
+      const f = friendlyOf(p);
+      const chip = h('button', `sfb-b-recent-chip${fitOf(p) ? '' : ' is-misfit'}`);
+      chip.type = 'button';
+      chip.dataset.fkey = `recent:${p.presetId}`;
+      chip.title = `${f.name} — ${f.detail}`;
+      chip.append(h('span', 'sfb-b-recent-name', f.name));
+      if (f.size) chip.append(h('span', 'sfb-b-recent-size', f.size));
+      chip.addEventListener('click', () => activatePreset(p));
+      recentRow.append(chip);
+    }
+  }
+
+  function renderSizeChips(widths: { mm: number; label: string; count: number }[]): void {
+    sizeRow.textContent = '';
+    sizeRow.classList.toggle('sfb-hidden', widths.length < 2);
+    if (widths.length < 2) return;
+    const add = (mm: number | null, text: string, title: string): void => {
+      const b = h('button', `sfb-b-size-chip${widthFilter === mm ? ' is-active' : ''}`, text);
+      b.type = 'button';
+      b.dataset.fkey = mm === null ? 'size:all' : `size:${mm}`;
+      b.title = title;
+      b.setAttribute('aria-pressed', String(widthFilter === mm));
+      b.addEventListener('click', () => {
+        widthFilter = mm;
+        renderPalette();
+      });
+      sizeRow.append(b);
+    };
+    add(null, 'All', 'Every width');
+    for (const w of widths) add(w.mm, `${w.mm} mm`, `${w.label}: ${w.count} ${w.count === 1 ? 'part' : 'parts'}`);
+  }
+
   function renderPalette(): void {
+    // Focus on a rebuilt control (size chip, recent chip, "Show them", "Clear filters")
+    // is remembered by its data-fkey and restored at the end.
+    const focusHosts = [sizeRow, recentRow, paletteNote, partList];
+    const activeEl = document.activeElement;
+    const fkeyBefore =
+      activeEl instanceof HTMLElement && focusHosts.some((r) => r.contains(activeEl)) ? (activeEl.dataset.fkey ?? null) : null;
+    const fitting = fitsOn();
     for (const [k, btn] of catButtons) {
       btn.classList.toggle('is-active', k === activeCat);
       btn.setAttribute('aria-selected', String(k === activeCat));
     }
-    fitsBtn.classList.toggle('is-on', fitsOnly);
-    fitsBtn.setAttribute('aria-checked', String(fitsOnly));
+    fitsBtn.classList.toggle('is-on', fitting);
+    fitsBtn.setAttribute('aria-pressed', String(fitting));
+
+    const result = filterPresets({
+      category: activeCat,
+      query: searchQuery,
+      widthMm: widthFilter,
+      fitsOnly: fitting,
+      design: palDesign,
+      selectedPartId: palSelectedId,
+      friendlyOf,
+      fits: fitOf,
+    });
+    // A chip left over from another category or search no longer exists: drop it.
+    if (widthFilter !== null && !result.widths.some((w) => w.mm === widthFilter)) {
+      widthFilter = null;
+      renderPalette();
+      return;
+    }
+
+    const counts = countByCategory({
+      query: searchQuery,
+      fitsOnly: fitting,
+      design: palDesign,
+      selectedPartId: palSelectedId,
+      friendlyOf,
+      fits: fitOf,
+    });
+    for (const [k, el] of catCounts) {
+      const n = counts.get(k) ?? 0;
+      el.textContent = String(n);
+      catButtons.get(k)?.setAttribute('aria-label', `${catLabels.get(k) ?? ''}, ${n} ${n === 1 ? 'part' : 'parts'}`);
+    }
+
+    renderSizeChips(result.widths);
+    renderRecent();
+
+    // Keep keyboard focus on the same part or heading across the redraw.
+    const active = document.activeElement;
+    let focusKey: string | null = null;
+    if (active instanceof HTMLElement && partList.contains(active)) {
+      focusKey = active.dataset.presetId ? `p:${active.dataset.presetId}` : active.dataset.gkey ? `g:${active.dataset.gkey}` : null;
+    }
 
     const keepScroll = partList.scrollTop;
-    partList.textContent = '';
-
-    // Typing a search looks through every category, not just the open one.
-    const inCat = PART_PRESETS.filter(
-      (p) =>
-        (searchQuery !== '' || activeCat === 'all' || p.category === activeCat) &&
-        matchesSearch(friendlyOf(p), searchQuery),
-    );
-    const fitMap = new Map<string, boolean>();
-    for (const p of inCat) {
-      let fit = true;
-      if (fitsFn) {
-        const cached = fitCache.get(p.presetId);
-        fit = cached ?? fitsFn(p);
-        if (cached === undefined) fitCache.set(p.presetId, fit);
-      }
-      fitMap.set(p.presetId, fit);
-    }
-    const shown = fitsOnly ? inCat.filter((p) => fitMap.get(p.presetId)) : inCat;
-    const hiddenByFit = inCat.length - shown.length;
-
-    const grouped = searchQuery !== '' || activeCat === 'all';
-    let lastCat: PartCategory | null = null;
-    for (const preset of shown) {
-      if (grouped && preset.category !== lastCat) {
-        lastCat = preset.category;
-        partList.append(h('div', 'sfb-b-part-group', CATEGORY_HELP[preset.category].split(' — ')[0]));
-      }
-      partList.append(makeCard(preset, fitMap.get(preset.presetId) ?? true));
-    }
-
-    if (shown.length === 0) {
-      const empty = h('div', 'sfb-b-pal-empty');
-      empty.append(
-        h(
-          'p',
-          'sfb-hint',
-          searchQuery
-            ? `Nothing found for "${searchQuery}".`
-            : hiddenByFit > 0
-              ? 'Nothing here is the right width for your rocket yet.'
-              : 'No parts here.',
-        ),
+    const frag = document.createDocumentFragment();
+    const scope = searchQuery !== '' ? 'q' : activeCat;
+    for (const g of result.groups) {
+      const gkey = `${scope}:${g.key}`;
+      // A search always shows its matches, whatever was folded away.
+      const folded = searchQuery === '' && collapsedGroups.has(gkey);
+      const head = h('button', 'sfb-b-part-group sfb-b-group-head');
+      head.type = 'button';
+      head.dataset.gkey = gkey;
+      head.setAttribute('aria-expanded', String(!folded));
+      head.title = folded ? 'Show these parts' : 'Hide these parts';
+      head.append(
+        h('span', 'sfb-b-group-caret', '▾'),
+        h('span', 'sfb-b-group-label', g.label),
+        h('span', 'sfb-b-group-count', String(g.presets.length)),
       );
-      if (searchQuery) {
-        const clear = h('button', 'sfb-btn sfb-b-mini-btn', 'Clear search');
-        clear.type = 'button';
-        clear.addEventListener('click', () => {
-          searchInput.value = '';
-          searchQuery = '';
-          renderPalette();
-        });
-        empty.append(clear);
-      }
-      partList.append(empty);
+      head.addEventListener('click', () => {
+        if (searchQuery !== '') return;
+        if (collapsedGroups.has(gkey)) collapsedGroups.delete(gkey);
+        else collapsedGroups.add(gkey);
+        renderPalette();
+      });
+      frag.append(head);
+      if (folded) continue;
+      for (const preset of g.presets) frag.append(cardFor(preset, fitOf(preset)));
     }
 
+    if (result.shown === 0) {
+      const empty = h('div', 'sfb-b-pal-empty');
+      empty.append(h('p', 'sfb-hint', 'No parts match.'));
+      const clear = h('button', 'sfb-btn sfb-b-mini-btn sfb-b-clear-filters', 'Clear filters');
+      clear.type = 'button';
+      clear.dataset.fkey = 'clear';
+      clear.addEventListener('click', () => {
+        searchInput.value = '';
+        searchQuery = '';
+        widthFilter = null;
+        fitsOverride = false;
+        renderPalette();
+      });
+      empty.append(clear);
+      frag.append(empty);
+    }
+    partList.replaceChildren(frag);
+    partList.scrollTop = keepScroll;
+
+    if (focusKey) {
+      const target = Array.from(partList.querySelectorAll<HTMLElement>('button')).find((el) =>
+        focusKey === `p:${el.dataset.presetId}` || focusKey === `g:${el.dataset.gkey}`,
+      );
+      target?.focus({ preventScroll: true });
+    }
+
+    const hidden = result.hiddenByFit;
     paletteNote.textContent = '';
-    paletteNote.classList.toggle('sfb-hidden', hiddenByFit === 0);
-    if (hiddenByFit > 0) {
+    paletteNote.classList.toggle('sfb-hidden', hidden === 0);
+    if (hidden > 0) {
       const showAll = h('button', 'sfb-b-link', 'Show them');
       showAll.type = 'button';
+      showAll.dataset.fkey = 'showall';
       showAll.addEventListener('click', () => setFitsOnly(false));
       paletteNote.append(
-        h('span', '', `${hiddenByFit} more ${hiddenByFit === 1 ? 'part is' : 'parts are'} the wrong width. `),
+        h('span', '', `${hidden} more ${hidden === 1 ? 'part that does' : 'parts that do'} not fit. `),
         showAll,
       );
     }
-    partList.scrollTop = keepScroll;
+
+    if (fkeyBefore !== null) {
+      const again = focusHosts
+        .flatMap((r) => Array.from(r.querySelectorAll<HTMLElement>('[data-fkey]')))
+        .find((el) => el.dataset.fkey === fkeyBefore);
+      (again ?? fitsBtn).focus({ preventScroll: true });
+    }
   }
+
+  // Arrow keys walk through the headings and cards; Enter on a card adds it (a button's
+  // own click), Enter on a heading folds or unfolds it.
+  partList.addEventListener('keydown', (e) => {
+    if (e.key !== 'ArrowDown' && e.key !== 'ArrowUp' && e.key !== 'Home' && e.key !== 'End') return;
+    const items = Array.from(partList.querySelectorAll<HTMLElement>('button.sfb-b-part-card, button.sfb-b-group-head'));
+    if (items.length === 0) return;
+    const at = items.indexOf(document.activeElement as HTMLElement);
+    let next = at;
+    if (e.key === 'ArrowDown') next = at < 0 ? 0 : Math.min(items.length - 1, at + 1);
+    else if (e.key === 'ArrowUp') {
+      if (at === 0) {
+        e.preventDefault();
+        searchInput.focus();
+        return;
+      }
+      next = at < 0 ? items.length - 1 : at - 1;
+    } else if (e.key === 'Home') next = 0;
+    else next = items.length - 1;
+    e.preventDefault();
+    items[next].focus();
+    items[next].scrollIntoView?.({ block: 'nearest' });
+  });
   renderPalette();
 
   const palBody = h('div', 'sfb-b-pal-body');
   const palMain = h('div', 'sfb-b-pal-main');
-  palMain.append(fitsBtn, partList, paletteNote);
+  palMain.append(fitsBtn, sizeRow, recentRow, partList, paletteNote);
   palBody.append(catBar, palMain);
   palettePanel.append(searchWrap, palBody);
 
@@ -607,19 +844,83 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
   const clearBtn = h('button', 'sfb-btn sfb-b-mini-btn', 'Start over');
   clearBtn.type = 'button';
   clearBtn.title = 'Remove every part (Undo brings them back)';
-  clearBtn.addEventListener('click', () => cb.onClear());
-  stackHeadBtns.append(mFilesBtn, mExportBtn, mChalBtn, clearBtn);
+  clearBtn.addEventListener('click', () => {
+    fitsOverride = null; // an emptied rocket goes back to "show everything"
+    cb.onClear();
+  });
+  const mStartBtn = h('button', 'sfb-btn sfb-b-mini-btn sfb-b-mobile-only', 'Start from a rocket');
+  mStartBtn.type = 'button';
+  mStartBtn.addEventListener('click', () => openTemplateDialog());
+  const mGuideBtn = h('button', 'sfb-btn sfb-b-mini-btn sfb-b-mobile-only', 'Guide');
+  mGuideBtn.type = 'button';
+  setPressed(mGuideBtn, true);
+  stackHeadBtns.append(mStartBtn, mGuideBtn, mFilesBtn, mExportBtn, mChalBtn, clearBtn);
   stackHead.append(stackHeadBtns);
 
   const stackList = h('ul', 'sfb-b-stack');
   const stackEmpty = h('p', 'sfb-hint', 'Nothing here yet. Click a nose cone on the left, or drag one onto the stage.');
   const stackHint = h('p', 'sfb-b-stack-hint', 'Top to bottom. Click a part to change it; drag ⋮⋮ to reorder.');
+  const emptyStartBtn = h('button', 'sfb-btn sfb-b-empty-start', 'Start from a rocket');
+  emptyStartBtn.type = 'button';
+  emptyStartBtn.addEventListener('click', () => openTemplateDialog());
+
+  // List / Outline: two views of the same rocket. The list drags to reorder; the outline shows
+  // sizes, weights and things to check.
+  type StackView = 'list' | 'outline';
+  let stackView: StackView = 'list';
+  try {
+    if (window.sessionStorage.getItem(STACK_VIEW_KEY) === 'outline') stackView = 'outline';
+  } catch {
+    /* storage blocked: stay on the list */
+  }
+  const viewSwitch = h('div', 'sfb-b-viewswitch');
+  viewSwitch.setAttribute('role', 'group');
+  viewSwitch.setAttribute('aria-label', 'Rocket view');
+  const listViewBtn = h('button', 'sfb-btn sfb-b-mini-btn', 'List');
+  listViewBtn.type = 'button';
+  const outlineViewBtn = h('button', 'sfb-btn sfb-b-mini-btn', 'Outline');
+  outlineViewBtn.type = 'button';
+  viewSwitch.append(listViewBtn, outlineViewBtn);
+  const outline = createBuilderOutline({
+    onSelect: (id) => cb.onSelectPart(id),
+    onDelete: (id) => cb.onDeletePart(id),
+    // The outline also lists parts attached inside others; only the stack itself reorders.
+    onMove: (id, dir) => {
+      if (stackDesign.stack.some((n) => n.id === id)) cb.onMovePart(id, dir);
+    },
+  });
+  let stackDesign: Design = createEmptyDesign();
+  let stackSelectedId: string | null = null;
+  let issueDesign: Design | null = null;
+  let issueCount = 0;
+  const outlineVisible = (): boolean => stackView === 'outline' && stackDesign.stack.length > 0;
+  function setStackView(next: StackView, persist = true): void {
+    stackView = next;
+    if (persist) {
+      try {
+        window.sessionStorage.setItem(STACK_VIEW_KEY, next);
+      } catch {
+        /* storage blocked: the choice lasts for this page only */
+      }
+    }
+    setPressed(listViewBtn, next === 'list');
+    setPressed(outlineViewBtn, next === 'outline');
+    const empty = stackDesign.stack.length === 0;
+    stackList.classList.toggle('sfb-hidden', empty || next === 'outline');
+    stackHint.classList.toggle('sfb-hidden', empty || next === 'outline');
+    outline.el.classList.toggle('sfb-hidden', !outlineVisible());
+    if (outlineVisible()) outline.update(stackDesign, stackSelectedId);
+  }
+  listViewBtn.addEventListener('click', () => setStackView('list'));
+  outlineViewBtn.addEventListener('click', () => setStackView('outline'));
+  setStackView(stackView, false);
 
   const inspectorWrap = h('div', 'sfb-b-inspector sfb-hidden');
 
   const flawsWrap = h('div', 'sfb-b-flaws sfb-hidden');
 
-  rightPanel.append(stackHead, mNameInput, stackHint, stackEmpty, stackList, inspectorWrap, flawsWrap);
+  outline.el.classList.add('sfb-hidden');
+  rightPanel.append(stackHead, mNameInput, viewSwitch, stackHint, stackEmpty, emptyStartBtn, stackList, outline.el, inspectorWrap, flawsWrap);
 
   // ===== Mobile bottom bar =====
   const mobileBar = h('div', 'sfb-panel sfb-b-mobile-bar');
@@ -638,6 +939,11 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
   const mCutawayBtn = h('button', 'sfb-btn', 'Inside');
   mCutawayBtn.type = 'button';
   setPressed(mCutawayBtn, false);
+  function showMirror(on: boolean): void {
+    mirrorOn = on;
+    setPressed(mirrorBtn, on);
+    setPressed(mMirrorBtn, on);
+  }
   function showCutaway(on: boolean): void {
     cutawayOn = on;
     setPressed(cutawayBtn, on);
@@ -663,6 +969,21 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
     cb.onToggleCutaway(cutawayOn);
   });
   mPadBtn.addEventListener('click', () => cb.onGoToPad());
+
+  // Mirror and Center live in the desktop view bar, which phones hide; they sit at the top of
+  // the Parts drawer instead and share state with the desktop buttons.
+  const mMirrorBtn = h('button', 'sfb-btn sfb-b-mini-btn', 'Mirror');
+  mMirrorBtn.type = 'button';
+  mMirrorBtn.title = mirrorBtn.title;
+  setPressed(mMirrorBtn, false);
+  mMirrorBtn.addEventListener('click', () => mirrorBtn.click());
+  const mFitBtn = h('button', 'sfb-btn sfb-b-mini-btn', 'Center');
+  mFitBtn.type = 'button';
+  mFitBtn.title = fitBtn.title;
+  mFitBtn.addEventListener('click', () => fitBtn.click());
+  const palViewRow = h('div', 'sfb-b-mobile-only sfb-b-pal-view');
+  palViewRow.append(mMirrorBtn, mFitBtn);
+  palettePanel.prepend(palViewRow);
 
   mobileBar.append(mPartsBtn, mStackBtn, mUndoBtn, mRedoBtn, mCutawayBtn, mPadBtn);
 
@@ -841,10 +1162,124 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
     if (e.target === chalModal) closeModal(chalModal);
   });
 
+  // ===== "Start from a rocket" dialog =====
+  const tmplModal = h('div', 'sfb-b-modal-backdrop sfb-hidden');
+  const tmplCard = h('section', 'sfb-panel sfb-b-modal sfb-b-tmpl');
+  const tmplHead = h('div', 'sfb-b-stack-head');
+  tmplHead.append(h('h2', 'sfb-section-title', 'Start from a rocket'));
+  const tmplClose = h('button', 'sfb-btn sfb-b-mini-btn', 'Close');
+  tmplClose.type = 'button';
+  tmplClose.addEventListener('click', () => closeModal(tmplModal));
+  tmplHead.append(tmplClose);
+  const tmplBody = h('div', 'sfb-b-tmpl-body');
+  tmplCard.append(tmplHead, tmplBody);
+  tmplModal.append(tmplCard);
+  tmplModal.addEventListener('click', (e) => {
+    if (e.target === tmplModal) closeModal(tmplModal);
+  });
+  /** A template waiting for "Replace the rocket you are building?" to be answered. */
+  let pendingTemplate: RocketTemplate | null = null;
+
+  function loadTemplate(t: RocketTemplate): void {
+    const opener = modalReturnFocus;
+    closeModal(tmplModal);
+    cb.onLoadTemplate?.(t.build());
+    // The control that opened the dialog may be gone now (e.g. the empty-rocket start
+    // button): keep keyboard focus in the app by moving it to the part list.
+    if (!opener || !opener.isConnected || opener.closest('.sfb-hidden')) {
+      partList.querySelector<HTMLElement>('button')?.focus({ preventScroll: true });
+    }
+  }
+
+  function renderTemplateDialog(): void {
+    tmplBody.textContent = '';
+    if (pendingTemplate) {
+      const t = pendingTemplate;
+      tmplBody.append(
+        h('p', 'sfb-b-tmpl-ask', 'Replace the rocket you are building? You can undo this.'),
+        h('p', 'sfb-b-part-sub', `${t.name}: ${t.blurb}`),
+      );
+      const row = h('div', 'sfb-b-tmpl-confirm');
+      const yes = h('button', 'sfb-btn sfb-btn-primary', 'Replace it');
+      yes.type = 'button';
+      yes.dataset.action = 'confirm';
+      yes.addEventListener('click', () => {
+        pendingTemplate = null;
+        loadTemplate(t);
+      });
+      const no = h('button', 'sfb-btn', 'Keep my rocket');
+      no.type = 'button';
+      no.dataset.action = 'cancel';
+      no.addEventListener('click', () => {
+        pendingTemplate = null;
+        renderTemplateDialog();
+        tmplBody.querySelector<HTMLElement>('.sfb-b-tmpl-item')?.focus();
+      });
+      row.append(yes, no);
+      tmplBody.append(row);
+      yes.focus();
+      return;
+    }
+    for (const { level, heading } of TEMPLATE_LEVELS) {
+      const group = ROCKET_TEMPLATES.filter((t) => t.level === level);
+      if (group.length === 0) continue;
+      tmplBody.append(h('h3', 'sfb-b-tmpl-heading', heading));
+      const list = h('div', 'sfb-b-tmpl-list');
+      for (const t of group) {
+        const btn = h('button', 'sfb-btn sfb-b-tmpl-item');
+        btn.type = 'button';
+        btn.dataset.templateId = t.id;
+        btn.append(h('span', 'sfb-b-tmpl-name', t.name), h('span', 'sfb-b-tmpl-blurb', t.blurb));
+        btn.addEventListener('click', () => {
+          if (stackDesign.stack.length > 0) {
+            pendingTemplate = t;
+            renderTemplateDialog();
+          } else {
+            loadTemplate(t);
+          }
+        });
+        list.append(btn);
+      }
+      tmplBody.append(list);
+    }
+  }
+
+  function openTemplateDialog(): void {
+    pendingTemplate = null;
+    renderTemplateDialog();
+    openModal(tmplModal);
+    tmplBody.querySelector<HTMLElement>('.sfb-b-tmpl-item')?.focus();
+  }
+
+  // Keep Tab inside the dialog.
+  function trapTab(backdrop: HTMLElement, card: HTMLElement): void {
+    backdrop.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab') return;
+      const items = Array.from(
+        card.querySelectorAll<HTMLElement>('button:not([disabled]), input:not([disabled]), select:not([disabled]), a[href]'),
+      ).filter((el) => !el.closest('.sfb-hidden'));
+      if (items.length === 0) return;
+      const first = items[0];
+      const last = items[items.length - 1];
+      const active = document.activeElement;
+      if (e.shiftKey && (active === first || !card.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !card.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
+  }
+  trapTab(tmplModal, tmplCard);
+  trapTab(filesModal, filesCard);
+  trapTab(chalModal, chalCard);
+
   // ===== Modal state: dialog semantics, focus in and back out =====
   const dialogs = [
     { backdrop: filesModal, card: filesCard, head: filesHead, close: filesClose, titleId: 'sfb-b-files-title' },
     { backdrop: chalModal, card: chalCard, head: chalHead, close: chalClose, titleId: 'sfb-b-chal-title' },
+    { backdrop: tmplModal, card: tmplCard, head: tmplHead, close: tmplClose, titleId: 'sfb-b-tmpl-title' },
   ];
   for (const d of dialogs) {
     d.card.setAttribute('role', 'dialog');
@@ -872,6 +1307,7 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
   function closeModal(backdrop: HTMLElement, restoreFocus = true): void {
     if (backdrop.classList.contains('sfb-hidden')) return;
     backdrop.classList.add('sfb-hidden');
+    if (backdrop === tmplModal) pendingTemplate = null;
     if (backdrop === filesModal && pendingDeleteId !== null) {
       pendingDeleteId = null;
       renderSavedDesigns(savedList);
@@ -900,12 +1336,36 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
 
   // ===== Short dismissible first-run tutorial =====
   const tutorial = h('div', 'sfb-panel sfb-b-tutorial sfb-hidden');
-  tutorial.append(
-    h('h3', 'sfb-section-title', 'How to build'),
-    h('p', 'sfb-hint', '1. Drag a part from the left onto the rocket and let go — it snaps to the nearest glowing ring. Or just click a part.'),
-    h('p', 'sfb-hint', '2. Click any part of the rocket to resize or recolour it. Drag it up or down to move it.'),
-    h('p', 'sfb-hint', '3. Keep "Flies straight?" green, then press Launch it.'),
-  );
+  const tutStep1 = h('p', 'sfb-hint');
+  const tutStep2 = h('p', 'sfb-hint');
+  const tutStep3 = h('p', 'sfb-hint');
+  /** Words for the first-run steps and empty states: tap on touch screens, click/drag with a mouse. */
+  function applyInputWording(): void {
+    const touch = touchUi();
+    tutStep1.textContent = touch
+      ? root.classList.contains('sfb-mobile')
+        ? '1. Tap Parts, then tap a part to add it. It snaps to the nearest glowing ring.'
+        : '1. Tap a part on the left to add it. It snaps to the nearest glowing ring.'
+      : '1. Drag a part from the left onto the rocket and let go — it snaps to the nearest glowing ring. Or just click a part.';
+    tutStep2.textContent = touch
+      ? '2. Tap any part of the rocket to resize or recolour it.'
+      : '2. Click any part of the rocket to resize or recolour it. Drag it up or down to move it.';
+    tutStep3.textContent = touch
+      ? '3. Keep "Flies straight?" green, then tap Launch.'
+      : '3. Keep "Flies straight?" green, then press Launch it.';
+    stackEmpty.textContent = touch
+      ? root.classList.contains('sfb-mobile')
+        ? 'Nothing here yet. Tap Parts to add a nose cone.'
+        : 'Nothing here yet. Tap a part on the left to add it.'
+      : 'Nothing here yet. Click a nose cone on the left, or drag one onto the stage.';
+    stackHint.textContent = touch
+      ? 'Top to bottom. Tap a part to change it.'
+      : 'Top to bottom. Click a part to change it; drag ⋮⋮ to reorder.';
+    savedEmpty.textContent = touch
+      ? 'No saved rockets yet. Tap "Save this rocket" to keep this one.'
+      : 'No saved rockets yet. Click "Save this rocket" to keep this one.';
+  }
+  tutorial.append(h('h3', 'sfb-section-title', 'How to build'), tutStep1, tutStep2, tutStep3);
   const tutBtn = h('button', 'sfb-btn sfb-btn-primary sfb-b-mini-btn', 'Got it');
   tutBtn.type = 'button';
   tutBtn.addEventListener('click', () => {
@@ -918,7 +1378,25 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
   });
   tutorial.append(tutBtn);
 
+  // The guide strip says the same thing as these three steps, so they wait while it shows.
+  function syncGuideAndTutorial(): void {
+    const guideShown = !guide.el.hidden;
+    tutorial.classList.toggle('is-yielded', guideShown);
+    setPressed(guideBtn, guideShown);
+    setPressed(mGuideBtn, guideShown);
+  }
+  const toggleGuide = (): void => {
+    const wasHidden = guide.el.hidden;
+    setBuilderGuideHidden(!wasHidden);
+    guide.update(stackDesign);
+    guide.el.hidden = !wasHidden;
+    syncGuideAndTutorial();
+  };
+  guideBtn.addEventListener('click', toggleGuide);
+  mGuideBtn.addEventListener('click', toggleGuide);
+
   function maybeShowTutorial(): void {
+    applyInputWording();
     try {
       if (globalThis.localStorage?.getItem(TUTORIAL_KEY) === '1') return;
     } catch {
@@ -958,13 +1436,58 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
     if (file) cb.onImportFile(file);
   });
 
-  root.append(topBar, snapBanner, palettePanel, rightPanel, viewBar, mobileBar, tutorial, dragGhost, filesModal, chalModal, dropOverlay);
+  // Android Back: a modal closes first, then an open Parts/Edit drawer, then go to the pad.
+  // Registered in that order: go-to-pad first (lowest priority), then the drawer, then the
+  // modal (newest, asked first).
+  onBack(() => {
+    if (root.classList.contains('sfb-hidden')) return false;
+    if (!tutorial.classList.contains('sfb-hidden') && !tutorial.classList.contains('is-yielded')) {
+      tutBtn.click();
+      return true;
+    }
+    if (cb.onBack) return cb.onBack();
+    cb.onGoToPad();
+    return true;
+  });
+  onBack(() => {
+    if (root.classList.contains('sfb-hidden') || !root.classList.contains('sfb-mobile') || mobileDrawer === 'none') return false;
+    setMobileDrawer('none');
+    return true;
+  });
+  onBack(() => {
+    if (root.classList.contains('sfb-hidden')) return false;
+    const modal = openedModal();
+    if (!modal) return false;
+    closeModal(modal);
+    return true;
+  });
+
+  // ===== Build guide strip: what to do next =====
+  const guide = createBuilderGuide({
+    onShowCategory: (c) => {
+      searchInput.value = '';
+      searchQuery = '';
+      showCategory(c);
+      if (root.classList.contains('sfb-mobile') && mobileDrawer !== 'parts') setMobileDrawer('parts');
+    },
+    onSelectPart: (id) => cb.onSelectPart(id),
+  });
+  guide.update(stackDesign);
+  // The strip's own close button runs first; this listener then catches up the buttons and hints.
+  guide.el.addEventListener('click', () => syncGuideAndTutorial());
+  syncGuideAndTutorial();
+
+  root.append(toastBox, topBar, guide.el, snapBanner, palettePanel, rightPanel, viewBar, mobileBar, tutorial, dragGhost, filesModal, chalModal, tmplModal, dropOverlay);
   container.append(root);
 
   // Sync .sfb-mobile class with viewport width/height.
   const mql = typeof window.matchMedia === 'function' ? window.matchMedia(MOBILE_QUERY) : null;
   const syncMobile = (): void => {
-    root.classList.toggle('sfb-mobile', mql?.matches ?? false);
+    const mobile = mql?.matches ?? false;
+    root.classList.toggle('sfb-mobile', mobile);
+    if (!mobile) setMobileDrawer('none');
+    applyInputWording();
+    renderPalette();
   };
   if (mql) {
     if (typeof mql.addEventListener === 'function') mql.addEventListener('change', syncMobile);
@@ -986,6 +1509,8 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
       return;
     }
     const target = e.target as HTMLElement | null;
+    // The outline tree handles its own keys (Delete, type-ahead); do not double up.
+    if (target?.closest?.('[role="tree"]')) return;
     if (
       target &&
       (target.tagName === 'INPUT' ||
@@ -1070,9 +1595,11 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
     num.step = String(opts.step);
     const digits = opts.digits ?? (opts.step < 1 ? 1 : 0);
     num.value = opts.value.toFixed(digits);
+    num.setAttribute('aria-label', `${opts.label} (${opts.unit})`);
 
     const range = h('input', 'sfb-b-slider');
     range.type = 'range';
+    range.setAttribute('aria-label', `${opts.label} (${opts.unit}) slider`);
     range.min = String(opts.min);
     range.max = String(Math.max(opts.max, opts.value));
     range.step = String(opts.step);
@@ -1270,6 +1797,34 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
     acts.append(dupBtn, delBtn);
     head.append(acts);
     inspectorWrap.append(head);
+    // The part the imported file names (quoted as written, hobby code included).
+    if (part.catalog) {
+      const named = h('p', 'sfb-hint sfb-b-insp-std', `From the file: ${[part.catalog.manufacturer, part.catalog.partNo].filter(Boolean).join(' ')}`);
+      named.title = 'The part named in the imported file';
+      inspectorWrap.append(named);
+    }
+    // An imported or resized part that is really a standard one: say which, in the catalogue's words.
+    const std = matchPreset(part);
+    if (std && part.name !== std.preset.label) {
+      const fp = friendlyPart(std.preset);
+      const what = fp.detail ? `${fp.name} (${fp.detail})` : fp.name;
+      const note = h('p', 'sfb-hint sfb-b-insp-std', std.exact ? `Standard part: ${what}` : `Same width as: ${fp.name}`);
+      note.title = 'Matched to the parts list by type and size';
+      inspectorWrap.append(note);
+    }
+    const snap = standardShapePatch(part);
+    if (snap) {
+      const snapRow = h('div', 'sfb-b-insp-snap');
+      const snapBtn = h('button', 'sfb-btn sfb-b-mini-btn', 'Make it the standard size');
+      snapBtn.type = 'button';
+      snapBtn.title = 'Only the outside widths change to match the standard part; wall, length and weight settings stay as they are';
+      snapBtn.addEventListener('click', () => {
+        lastInspectorKey = '';
+        cb.onUpdatePart(part.id, { part: snap }, true);
+      });
+      snapRow.append(snapBtn);
+      inspectorWrap.append(snapRow);
+    }
 
     const fields = h('div', 'sfb-b-insp-fields');
     const patch = (p: Partial<Component>, commit: boolean): void =>
@@ -1752,6 +2307,10 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
   function render(state: BuilderRenderState): void {
     const { design, selectedId, stats } = state;
     lastSelectedId = selectedId;
+    stackDesign = design;
+    stackSelectedId = selectedId;
+    guide.update(design);
+    syncGuideAndTutorial();
 
     if (document.activeElement !== mNameInput) mNameInput.value = design.name;
     if (document.activeElement !== nameInput) {
@@ -1782,24 +2341,41 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
 
     // The "fits my rocket" filter depends on the rocket's widths; redraw the palette
     // only when those change, not on every slider tick.
-    fitsFn = state.fits ?? null;
+    palDesign = design;
+    palSelectedId = state.selectedId;
+    hostFits = state.fits ?? null;
     // computeSnapPoints decides diameterMatch / snap existence only from each stack part's
     // kind and fore/aft/inner radii (plus stack order and node ids); lengths, masses,
     // colours, names and children never affect it.
     const sig = design.stack
       .map((n) => `${n.id}:${n.part.kind}:${foreRadiusOf(n.part)}:${aftRadiusOf(n.part)}:${innerRadiusOf(n.part)}`)
-      .join('|');
+      .join('|')
+      .concat(`#${state.selectedId ?? ''}`);
     if (sig !== lastPaletteSig) {
       lastPaletteSig = sig;
       fitCache.clear();
       renderPalette();
     }
-    stackHint.classList.toggle('sfb-hidden', design.stack.length === 0);
-
     stackList.textContent = '';
     const empty = design.stack.length === 0;
     stackEmpty.classList.toggle('sfb-hidden', !empty);
-    stackList.classList.toggle('sfb-hidden', empty);
+    emptyStartBtn.classList.toggle('sfb-hidden', !empty);
+    stackHint.classList.toggle('sfb-hidden', empty || stackView === 'outline');
+    stackList.classList.toggle('sfb-hidden', empty || stackView === 'outline');
+    outline.el.classList.toggle('sfb-hidden', !outlineVisible());
+    if (outlineVisible()) outline.update(design, selectedId);
+    // The issue count is only worth recomputing when the design object itself changed.
+    if (design !== issueDesign) {
+      issueDesign = design;
+      try {
+        issueCount = empty
+          ? 0
+          : buildOutline(design).reduce((n, st) => n + st.rows.reduce((m, r) => m + r.issues.length, 0), 0);
+      } catch {
+        issueCount = 0;
+      }
+      outlineViewBtn.textContent = issueCount > 0 ? `Outline · ${issueCount}` : 'Outline';
+    }
 
     const flawsByPart = mapFlawsToParts(stats.flaws, design);
     const makeFlawTag = (partId: string): HTMLElement | null => {
@@ -1973,7 +2549,8 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
     // selection changes (not on every redraw, which would fight the user's scrolling).
     if (selectedId !== lastScrolledSelection) {
       lastScrolledSelection = selectedId;
-      if (selectedId && typeof inspectorWrap.scrollIntoView === 'function') {
+      const inOutline = outline.el.contains(document.activeElement);
+      if (selectedId && !inOutline && typeof inspectorWrap.scrollIntoView === 'function') {
         inspectorWrap.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
       }
     }
@@ -2050,8 +2627,10 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
     root,
     setVisible(visible: boolean) {
       root.classList.toggle('sfb-hidden', !visible);
-      if (visible) maybeShowTutorial();
-      else {
+      if (visible) {
+        applyInputWording();
+        maybeShowTutorial();
+      } else {
         fileDragDepth = 0;
         root.classList.remove('is-dragging');
         setMobileDrawer('none');
@@ -2065,8 +2644,7 @@ export function createBuilderUI(container: HTMLElement, cb: BuilderUICallbacks):
       showCutaway(on);
     },
     setMirror(on: boolean) {
-      mirrorOn = on;
-      setPressed(mirrorBtn, on);
+      showMirror(on);
     },
     setDragGhost,
   };

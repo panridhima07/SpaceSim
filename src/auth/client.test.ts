@@ -24,3 +24,12 @@ describe('parseAuthCallback', () => {
     expect(parseAuthCallback('not a url')).toEqual({});
   });
 });
+
+describe('offersAppleSignIn', () => {
+  it('is shown in the iOS app only', async () => {
+    const { offersAppleSignIn } = await import('./client');
+    expect(offersAppleSignIn('ios')).toBe(true);
+    expect(offersAppleSignIn('android')).toBe(false);
+    expect(offersAppleSignIn('web')).toBe(false);
+  });
+});

@@ -52,9 +52,23 @@ function writePending(ids: string[]): void {
   }
 }
 
-/** Copy a just-saved design to the account. Quietly does nothing for guests or offline. */
-export async function pushDesign(cloud: Cloud, design: Design, thumbnail?: string, sourceFileSha256?: string): Promise<void> {
-  if (!cloud.store.enabled) return;
+/** Outcome of copying a design to the account: 'skipped' = guest/offline store, nothing tried. */
+export type PushDesignStatus = 'ok' | 'skipped' | 'failed';
+
+/** Shown when the browser save worked but the account copy did not. */
+export const ACCOUNT_SAVE_FAILED_MESSAGE = 'Saved on this device. Account copy failed; it will retry next save.';
+
+/**
+ * Copy a just-saved design to the account. Does nothing for guests or offline ('skipped');
+ * reports 'failed' when the account store is on but the save returned no row or threw.
+ */
+export async function pushDesign(
+  cloud: Cloud,
+  design: Design,
+  thumbnail?: string,
+  sourceFileSha256?: string,
+): Promise<PushDesignStatus> {
+  if (!cloud.store.enabled) return 'skipped';
   const map = readMap();
   const send = (id?: string) =>
     cloud.store.saveDesign({
@@ -64,12 +78,19 @@ export async function pushDesign(cloud: Cloud, design: Design, thumbnail?: strin
       ...(thumbnail ? { thumbnail } : {}),
       ...(sourceFileSha256 ? { sourceFileSha256 } : {}),
     });
-  // A row removed on another device comes back as null on update: save it afresh.
-  const id = (await send(map[design.id])) ?? (map[design.id] ? await send() : null);
-  if (id && map[design.id] !== id) {
+  let id: string | null;
+  try {
+    // A row removed on another device comes back as null on update: save it afresh.
+    id = (await send(map[design.id])) ?? (map[design.id] ? await send() : null);
+  } catch {
+    return 'failed';
+  }
+  if (!id) return 'failed';
+  if (map[design.id] !== id) {
     map[design.id] = id;
     writeMap(map);
   }
+  return 'ok';
 }
 
 /** Remove the account copy of a design deleted in this browser. */

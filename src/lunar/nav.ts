@@ -76,6 +76,7 @@ export function planRoute(map: HazardMap, start: Point, goal: Point, mode: Route
   let cells = []; for (let k = g; k !== -1; k = from[k]) cells.push(k); cells.reverse();
   let pts = cells.map((k) => [map.cx(k % n), map.cy((k / n) | 0)]);
   pts[0] = [sFix[0], sFix[1]]; pts[pts.length - 1] = [gFix[0], gFix[1]];
+  if (pts.length === 1) pts = [[sFix[0], sFix[1]], [gFix[0], gFix[1]]];                                // start and goal in the same cell: still a two-point route, start first
   // any-angle string pulling: take a straight shortcut only when it is no more expensive (under THIS mode's cost) than the grid path it replaces
   const seg = (a, b) => { let c = 0; for (let q = a; q < b; q++) c += Math.hypot(pts[q + 1][0] - pts[q][0], pts[q + 1][1] - pts[q][1]) * 0.5 * (cellCost(map, map.idx(pts[q][0], pts[q][1]), mode) + cellCost(map, map.idx(pts[q + 1][0], pts[q + 1][1]), mode)); return c; };
   const out = [pts[0]]; let a = 0;
@@ -116,6 +117,7 @@ export class RouteFollower {
     this.total = this.cum[this.cum.length - 1];
   }
   at(s) {
+    if (this.pts.length < 2) { const p = this.pts[0] ?? [0, 0]; return { x: p[0], y: p[1], heading: 0 }; }
     s = Math.max(0, Math.min(this.total, s)); let i = 1; while (i < this.cum.length - 1 && this.cum[i] < s) i++;
     const a = this.pts[i - 1], b = this.pts[i], L = this.cum[i] - this.cum[i - 1] || 1, u = (s - this.cum[i - 1]) / L;
     return { x: a[0] + (b[0] - a[0]) * u, y: a[1] + (b[1] - a[1]) * u, heading: Math.atan2(b[1] - a[1], b[0] - a[0]) };

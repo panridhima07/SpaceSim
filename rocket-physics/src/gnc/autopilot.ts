@@ -51,7 +51,10 @@ export interface ManeuverNode {
   name?: string;
   /** When the middle of the burn should fall. */
   at: 'apoapsis' | 'periapsis' | { time: number } | { afterInsertion: number };
-  /** Delta-v in m/s, or 'circularize' to make the orbit circular at that apsis. */
+  /**
+   * Delta-v in m/s, or 'circularize' to make the orbit circular: at an apsis with a prograde or
+   * retrograde burn, at any other time by burning toward the circular velocity vector there.
+   */
   deltaV: number | 'circularize';
   direction?: BurnDirection;
 }
@@ -351,7 +354,7 @@ export class AscentAutopilot implements FlightComputer {
     const segs: BurnSegment[] = [];
     let m = sim.diag.mass;
     let t0 = 0;
-    const cores = veh.stages.map((s, i) => i).filter((i) => !veh.stages[i].parallel && sim.rt.stages[i].attached);
+    const cores = veh.stages.map((_, i) => i).filter((i) => !veh.stages[i].parallel && sim.rt.stages[i].attached);
     cores.forEach((i, idx) => {
       const s = veh.stages[i];
       const st = sim.rt.stages[i];

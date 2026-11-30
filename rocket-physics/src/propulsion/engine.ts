@@ -29,7 +29,7 @@ export function engineOutput(e: EngineSpec, throttle: number, ambientPressure: n
 
 /** Value of a solid motor thrust curve at time t since ignition (linear interpolation, 0 outside). */
 export function thrustCurveAt(curve: ReadonlyArray<readonly [number, number]>, t: number): number {
-  if (t < curve[0][0] || t > curve[curve.length - 1][0]) return 0;
+  if (curve.length === 0 || t < curve[0][0] || t > curve[curve.length - 1][0]) return 0;
   for (let i = 1; i < curve.length; i++) {
     if (t <= curve[i][0]) {
       const [t0, f0] = curve[i - 1];

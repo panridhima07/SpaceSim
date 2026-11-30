@@ -1,0 +1,130 @@
+/* Build guide strip: one line on desktop, wraps on narrow screens. */
+
+.sfb-guide {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  box-sizing: border-box;
+  width: 100%;
+  min-height: 40px;
+  padding: 6px 10px;
+  color: var(--sfb-text);
+  background: var(--sfb-panel);
+  border: 1px solid var(--sfb-line);
+  border-radius: 10px;
+  pointer-events: auto;
+}
+
+.sfb-guide[hidden] {
+  display: none;
+}
+
+.sfb-guide-dots {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  flex: none;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.sfb-guide-dot {
+  width: 10px;
+  height: 10px;
+  border-radius: 50%;
+  border: 1.5px solid var(--sfb-muted);
+  background: transparent;
+  box-sizing: border-box;
+}
+
+.sfb-guide-dot.is-done {
+  background: var(--sfb-good);
+  border-color: var(--sfb-good);
+}
+
+.sfb-guide-dot.is-current {
+  border-color: var(--sfb-accent);
+  background: var(--sfb-accent);
+  box-shadow: 0 0 0 3px rgba(245, 166, 91, 0.28);
+}
+
+.sfb-guide-text {
+  flex: 1 1 auto;
+  min-width: 0;
+  display: flex;
+  align-items: baseline;
+  flex-wrap: wrap;
+  gap: 2px 10px;
+}
+
+.sfb-guide-title {
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--sfb-text);
+}
+
+.sfb-guide-why {
+  font-size: 12px;
+  color: var(--sfb-muted);
+}
+
+.sfb-guide-btn {
+  flex: none;
+}
+
+.sfb-guide-btn[hidden] {
+  display: none;
+}
+
+.sfb-guide-close {
+  flex: none;
+  min-width: 34px;
+  padding: 4px 10px;
+  font-size: 16px;
+  letter-spacing: 0;
+}
+
+/* Narrow screens: dots and close sit on one row, the text and button wrap below. */
+@media (max-width: 640px) {
+  .sfb-guide {
+    flex-wrap: wrap;
+    gap: 6px 10px;
+  }
+
+  .sfb-guide-text {
+    flex-basis: 100%;
+    order: 3;
+  }
+
+  .sfb-guide-dots {
+    order: 1;
+    margin-right: auto;
+  }
+
+  .sfb-guide-close {
+    order: 2;
+  }
+
+  .sfb-guide-btn {
+    order: 4;
+  }
+}
+
+/* Finger-sized on touch screens. */
+@media (pointer: coarse) {
+  .sfb-guide-btn,
+  .sfb-guide-close {
+    min-height: 40px;
+  }
+
+  .sfb-guide-close {
+    min-width: 40px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .sfb-guide-dot {
+    transition: none;
+  }
+}
