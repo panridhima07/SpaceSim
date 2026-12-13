@@ -879,3 +879,161 @@
     font-size: 10px;
   }
 }
+
+/* ---------- Flight coach (pilotCoach.ts): one line of advice under the readouts while hand-flying ---------- */
+
+.msn-coach-host {
+  align-self: center;
+  max-width: min(100%, 560px);
+  display: flex;
+  justify-content: center;
+}
+
+.msn-coach-host[hidden],
+.msn-coach-host [hidden],
+.msn-coach.is-empty {
+  display: none !important;
+}
+
+.msn-coach {
+  --msn-coach-accent: var(--sfb-muted);
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+  padding: 4px 4px 4px 10px;
+  background: var(--sfb-panel, rgba(14, 14, 16, 0.8));
+  border: 1px solid var(--sfb-line, rgba(255, 255, 255, 0.18));
+  border-left: 3px solid var(--msn-coach-accent);
+  border-radius: 10px;
+  color: var(--sfb-text, #ededee);
+  font-size: 13px;
+  line-height: 1.3;
+  pointer-events: none;
+  animation: msn-coach-in 120ms ease-out;
+}
+
+.msn-coach[data-tone="do"] { --msn-coach-accent: var(--sfb-accent); }
+.msn-coach[data-tone="warn"] { --msn-coach-accent: var(--sfb-warning); }
+.msn-coach[data-tone="good"] { --msn-coach-accent: var(--sfb-good); }
+
+.msn-coach-label {
+  flex: none;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--msn-coach-accent);
+}
+
+.msn-coach-text {
+  flex: 1;
+  min-width: 0;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+
+.msn-coach-close,
+.msn-coach-open {
+  flex: none;
+  min-height: 40px;
+  min-width: 40px;
+  margin: 0;
+  padding: 0 10px;
+  font: inherit;
+  color: var(--sfb-text, #ededee);
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  cursor: pointer;
+  pointer-events: auto;
+  touch-action: manipulation;
+  -webkit-tap-highlight-color: transparent;
+}
+
+.msn-coach-close {
+  font-size: 20px;
+  line-height: 1;
+  color: var(--sfb-muted);
+}
+
+.msn-coach-open {
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  background: var(--sfb-panel, rgba(14, 14, 16, 0.8));
+  border: 1px solid var(--sfb-line, rgba(255, 255, 255, 0.18));
+  border-radius: 999px;
+}
+
+.msn-coach-close:focus-visible,
+.msn-coach-open:focus-visible {
+  outline: 2px solid var(--sfb-accent);
+  outline-offset: 1px;
+}
+
+@keyframes msn-coach-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .msn-coach {
+    animation: none;
+  }
+}
+
+@media (max-width: 480px) {
+  .msn-coach-host {
+    align-self: stretch;
+    max-width: none;
+  }
+
+  .msn-coach {
+    flex: 1;
+    background: rgba(10, 12, 16, 0.62);
+  }
+}
+
+/* ---------- Save point: Save / Load in the flight deck's top bar ---------- */
+
+.msn-save {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 4px 6px;
+  min-width: 0;
+}
+
+.fdk.fdk .fdk-btn.msn-save-btn {
+  min-width: 0;
+  min-height: 40px;
+  padding: 4px 10px;
+  font-size: 12px;
+  white-space: nowrap;
+  box-shadow: none;
+}
+
+.msn-save-note {
+  flex: 1 0 100%;
+  text-align: center;
+  font-size: 12px;
+  line-height: 1.25;
+  color: var(--sfb-accent);
+}
+
+.msn-save-note[hidden] {
+  display: none;
+}
+
+@media (max-width: 600px) {
+  /* Below the readouts, mode chip and time controls (orders 1 to 3), on a row of its own. */
+  .msn-save {
+    order: 4;
+    flex: 1 0 100%;
+  }
+}

@@ -8,6 +8,13 @@ import { MISSIONS, getMission, type MissionDef } from '../mission/vehicles';
 import { stageBudget } from '../mission/stageDeltaV';
 import type { VehicleSpec } from '../mission/engine';
 import { createStageList } from './stageList';
+import { createBurnPlanner } from './burnPlanner';
+import { createObjectivesPanel } from './objectivesPanel';
+import { createObjectiveTracker, evaluateObjectives, starRating, type ObjectiveTracker } from '../mission/objectives';
+import { planBurns } from '../mission/manoeuvre';
+import { createFlightSummary } from './flightSummary';
+import { flightStats } from '../mission/flightStats';
+import { bestStars, recordStars } from '../mission/progressStore';
 import type { MissionCameraMode } from './missionView';
 import { onBack } from './native';
 
@@ -27,7 +34,11 @@ export interface MissionUi {
   setVisible(on: boolean): void;
   setBusy(text: string | null): void;
   setError(msg: string | null): void;
-  setRecord(record: FlightRecord, def: MissionDef): void;
+  /**
+   * `opts.earnsStars` is true for a flight the player flew by hand. The default is false, so the
+   * built-in autopilot flight and replays show the summary card but never save a best rating.
+   */
+  setRecord(record: FlightRecord, def: MissionDef, opts?: { earnsStars?: boolean }): void;
   update(snapshot: FlightSnapshot, playing: boolean, warp: number): void;
   /** Show the camera's distance from what it is looking at, metres. */
   setViewScale(m: number): void;
@@ -240,13 +251,22 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
   const healthList = el('div', 'msn-health-list');
   const faultsList = el('div', 'msn-faults-list');
   healthPanel.append(healthList, faultsList);
+  const objectivesPanelBox = el('section', 'sfb-panel msn-objectives-panel');
+  objectivesPanelBox.append(el('h3', 'sfb-section-title', 'Objectives'));
+  const objectivesPanel = createObjectivesPanel();
+  objectivesPanelBox.append(objectivesPanel.el);
   const stagePanel = el('section', 'sfb-panel msn-stage-panel');
   stagePanel.append(el('h3', 'sfb-section-title', 'Stages'));
   const stageList = createStageList();
   stagePanel.append(stageList.el);
+  const burnPanel = el('section', 'sfb-panel msn-burn-panel');
+  burnPanel.append(el('h3', 'sfb-section-title', 'Burn planner'));
+  const burnPlanner = createBurnPlanner();
+  burnPanel.append(burnPlanner.el);
   // Stages first: on a phone this column is a short scroll area and the
   // delta-v budget is what a player looks for before the health bars.
-  colRight.append(stagePanel, healthPanel);
+  const flightSummary = createFlightSummary();
+  colRight.append(flightSummary.el, objectivesPanelBox, stagePanel, burnPanel, healthPanel);
 
   // ---------- Outcome Banner ----------
   const outcomeBanner = el('div', 'sfb-panel msn-outcome sfb-hidden');
@@ -390,6 +410,15 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
   let initialPropellant: number[] = [];
   let stageNames: string[] = [];
   let stageVehicle: VehicleSpec | null = null;
+  let burnTargets: { apoapsis?: number; periapsis?: number } = {};
+  let lastBurnUpdateMs = -Infinity;
+  let objectiveTracker: ObjectiveTracker | null = null;
+  let missionId = '';
+  let missionName = '';
+  let earnsStars = false;
+  let starsRecorded = false;
+  let recordWasBest = false;
+  let summaryShown = false;
   let propBars: { fill: HTMLElement; val: HTMLElement }[] = [];
   let eventRows: { marker: FlightMarker; row: HTMLButtonElement }[] = [];
   let healthRows = new Map<string, { row: HTMLElement; fill: HTMLElement; val: HTMLElement; level: string }>();
@@ -504,6 +533,15 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
     const vehicle = def.vehicle();
     stageNames = vehicle.stages.map((s) => s.name);
     stageVehicle = vehicle;
+    burnTargets = { apoapsis: def.ascent?.target?.apogeeAltitude, periapsis: def.ascent?.target?.perigeeAltitude };
+    lastBurnUpdateMs = -Infinity;
+    // Every stage but the last one separates; the last carries the payload until it is released.
+    const periapsisAim = def.ascent?.target?.perigeeAltitude;
+    objectiveTracker = createObjectiveTracker({
+      targetPeriapsis: periapsisAim,
+      targetApoapsis: def.ascent?.target?.apogeeAltitude ?? periapsisAim,
+      totalSeparations: Math.max(0, vehicle.stages.length - 1),
+    });
     const p0 = record.samples[0]?.propellant ?? [];
     initialPropellant = p0.slice();
 
@@ -572,8 +610,15 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
     return entry;
   }
 
-  function setRecord(record: FlightRecord, def: MissionDef): void {
+  function setRecord(record: FlightRecord, def: MissionDef, opts?: { earnsStars?: boolean }): void {
     currentRecord = record;
+    missionId = def.id;
+    missionName = def.name;
+    earnsStars = opts?.earnsStars === true;
+    starsRecorded = false;
+    recordWasBest = false;
+    summaryShown = false;
+    flightSummary.hide();
     syncMission(def, record.failureCase ?? record.scenario ?? 'nominal');
     buildPropellantBars(record, def);
     buildTimeline(record);
@@ -599,9 +644,70 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
     outcomeBanner.classList.add('sfb-hidden');
   }
 
+  /** Flight summary card: shown once the shown time reaches the end of a finished flight. */
+  function updateSummary(t: number, objs: ReturnType<typeof evaluateObjectives>, stars: 0 | 1 | 2 | 3): void {
+    const samples = currentRecord?.samples ?? [];
+    const lastT = samples.length > 0 ? samples[samples.length - 1].t : Infinity;
+    const outcome = currentRecord?.outcome;
+    if (!currentRecord || !outcome || t < lastT - 1e-6) {
+      if (summaryShown && t < lastT - 5) {
+        summaryShown = false;
+        flightSummary.hide();
+      }
+      return;
+    }
+    if (earnsStars && !starsRecorded) {
+      starsRecorded = true;
+      recordWasBest = recordStars(missionId, stars);
+    }
+    if (summaryShown) return;
+    summaryShown = true;
+    flightSummary.show({
+      title: missionName,
+      stars,
+      newBest: recordWasBest,
+      objectives: objs,
+      stats: flightStats(currentRecord),
+      outcomeText: outcome.summary || undefined,
+    });
+  }
+
   function update(snapshot: FlightSnapshot, playing: boolean, warp: number): void {
     setText(statEls.t, formatMissionTime(snapshot.t));
-    if (stageVehicle) stageList.update(stageBudget(stageVehicle, snapshot));
+    // On a path that meets the ground, an apoapsis already passed is out of reach: the next one is
+    // a whole revolution away, on the far side of an impact.
+    const tApo = snapshot.timeToApoapsisS;
+    const tPeri = snapshot.timeToPeriapsisS;
+    const impactFirst = (snapshot.periapsis ?? -1) <= 0
+      && typeof tApo === 'number' && typeof tPeri === 'number' && tPeri < tApo;
+    const reachableApoT = impactFirst ? null : tApo ?? null;
+    if (stageVehicle) {
+      const budget = stageBudget(stageVehicle, snapshot);
+      stageList.update(budget);
+      // The planner is text-heavy and changes slowly: about twice a second of real time.
+      const nowMs = performance.now();
+      if (nowMs - lastBurnUpdateMs >= 500 || nowMs < lastBurnUpdateMs) {
+        lastBurnUpdateMs = nowMs;
+        if (objectiveTracker) {
+          const input = objectiveTracker.update(snapshot, currentRecord);
+          const objs = evaluateObjectives(input);
+          const stars = starRating(objs, input.failed);
+          objectivesPanel.update(objs, stars, bestStars(missionId));
+          updateSummary(snapshot.t, objs, stars);
+        }
+        burnPlanner.update(
+          planBurns({
+            apoapsis: snapshot.apoapsis ?? null,
+            periapsis: snapshot.periapsis ?? null,
+            timeToApoapsisS: reachableApoT,
+            timeToPeriapsisS: tPeri ?? null,
+            targetApoapsis: burnTargets.apoapsis,
+            targetPeriapsis: burnTargets.periapsis,
+          }),
+          budget.totalDvVac,
+        );
+      }
+    }
     setText(statEls.alt, fmtAlt(snapshot.altitude));
     setText(statEls.spd, fmtSpeed(snapshot.speed));
     setText(statEls.mach, snapshot.mach.toFixed(2));
@@ -622,7 +728,7 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
     // A time is shown only for a point the craft can reach: an apoapsis still above it, a periapsis above the ground.
     const apoAhead = snapshot.apoapsis !== undefined && snapshot.apoapsis > Math.max(0, snapshot.altitude) + 100;
     const periAbove = snapshot.periapsis !== undefined && snapshot.periapsis > 0;
-    setText(statEls.apoT, formatTimeTo(apoAhead ? snapshot.timeToApoapsisS : null));
+    setText(statEls.apoT, formatTimeTo(apoAhead ? reachableApoT : null));
     setText(statEls.periT, formatTimeTo(periAbove ? snapshot.timeToPeriapsisS : null));
     setText(statEls.phase, snapshot.phase ? phaseLabel(snapshot.phase) : '—');
 

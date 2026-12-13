@@ -20,6 +20,10 @@ function fakeFlight() {
     setThrottle: vi.fn((level: number) => { st.throttle = level; }),
     advance: vi.fn(),
     finish: vi.fn(),
+    checkpoint: vi.fn(() => ({ t: 92, altitude: 48400 })),
+    restore: vi.fn(),
+    restoring: false,
+    restoreAsync: vi.fn((_cp: unknown, _opts?: unknown) => Promise.resolve()),
   };
   return { flight: flight as unknown as PilotedFlight, input, st, spies: flight };
 }
@@ -42,6 +46,8 @@ let controls: PilotControls;
 let f: ReturnType<typeof fakeFlight>;
 let onStart: () => void;
 let onEnd: () => void;
+let onSave: () => void;
+let onLoad: () => void;
 
 const find = <T extends HTMLElement = HTMLButtonElement>(selector: string): T => root.querySelector<T>(selector)!;
 const labelled = (label: string): HTMLButtonElement => find(`button[aria-label="${label}"]`);
@@ -53,7 +59,9 @@ beforeEach(() => {
   root = document.querySelector<HTMLElement>('.msn-root')!;
   onStart = vi.fn();
   onEnd = vi.fn();
-  controls = createPilotControls(root, { onStart, onEnd });
+  onSave = vi.fn();
+  onLoad = vi.fn();
+  controls = createPilotControls(root, { onStart, onEnd, onSave, onLoad });
   f = fakeFlight();
   controls.setFlight(f.flight);
   controls.update();
@@ -280,9 +288,222 @@ describe('mission flight deck', () => {
     expect(readout('Off airflow').classList.contains('is-warn')).toBe(false);
   });
 
+  it('shows the coach strip with a flight, tells the pad from the climb, and drops it with the flight', () => {
+    const host = (): HTMLElement => find<HTMLElement>('.msn-coach-host');
+    const text = (): string => find('.msn-coach-text').textContent ?? '';
+    // The fake flight has no samples yet: the strip is there but says nothing.
+    expect(host().hidden).toBe(false);
+    expect(host().parentElement).toBe(find('.fdk'));
+    expect(text()).toBe('');
+
+    const sample = (t: number, altitude: number, speed: number) => ({
+      t, pos: [6.4e6 + altitude, 0, 0], quat: [0, 0, 0, 1], vel: [speed, 0, 0], altitude, speed, mach: 0, q: 0, accelG: 1,
+      mass: 1e5, thrust: 1e6, stage: 0, apoapsis: altitude, periapsis: -6e6,
+    });
+    const samples: unknown[] = [sample(-6, 0, 0)];
+    (f.flight.record as unknown as { samples: unknown[]; markers: unknown[] }).samples = samples;
+    (f.flight.record as unknown as { markers: unknown[] }).markers = [];
+    vi.spyOn(performance, 'now').mockReturnValue(1000);
+    controls.setFlight(f.flight);
+    controls.update();
+    expect(text()).toMatch(/^Liftoff in 6 s\./);
+
+    // Within 250 ms of real time nothing is recomputed; later it is.
+    samples.push(sample(30, 4000, 300));
+    vi.mocked(performance.now).mockReturnValue(1100);
+    controls.update();
+    expect(text()).toMatch(/^Liftoff in 6 s\./);
+    vi.mocked(performance.now).mockReturnValue(1300);
+    controls.update();
+    expect(text()).toContain('Autopilot');
+
+    f.st.manual = true;
+    vi.mocked(performance.now).mockReturnValue(1600);
+    controls.update();
+    expect(text()).toContain('Nose down');
+
+    controls.setFlight(null);
+    expect(host().hidden).toBe(true);
+    expect(text()).toBe('');
+    vi.restoreAllMocks();
+  });
+
+  it('gives the coach the mission target when one is passed', () => {
+    const rec = f.flight.record as unknown as { samples: unknown[]; markers: unknown[] };
+    rec.markers = [];
+    rec.samples = [{
+      t: 200, pos: [6.5e6, 0, 0], quat: [0, 0, 0, 1], vel: [4000, 0, 0], altitude: 100e3, speed: 4000, mach: 0, q: 0,
+      accelG: 1, mass: 1e4, thrust: 1e5, stage: 1, apoapsis: 90e3, periapsis: -3e6,
+    }];
+    f.st.manual = true;
+    f.st.noseTiltDeg = 70;
+    controls.setFlight(f.flight, { periapsis: 529e3, apoapsis: 529e3 });
+    controls.update();
+    expect(find('.msn-coach-text').textContent).toContain('529 km');
+  });
+
   it('ends the flight from the close button', () => {
     labelled('Close flight controls').click();
     expect(onEnd).toHaveBeenCalledOnce();
+  });
+});
+
+describe('save point', () => {
+  const saveBtn = (): HTMLButtonElement => find('.msn-save-btn[aria-label="Save point"]');
+  const loadBtn = (): HTMLButtonElement => find('.msn-save-btn:not([aria-label="Save point"])');
+  const note = (): HTMLElement => find<HTMLElement>('.msn-save-note');
+
+  it('has Save point and Load save in the top bar, Load disabled until something is saved', () => {
+    expect(saveBtn().parentElement?.parentElement).toBe(find('.fdk-top'));
+    expect(saveBtn().textContent).toBe('Save point');
+    expect(saveBtn().disabled).toBe(false);
+    expect(loadBtn().textContent).toBe('Load save');
+    expect(loadBtn().disabled).toBe(true);
+    expect(controls.hasSave()).toBe(false);
+    loadBtn().click();
+    expect(f.spies.restore).not.toHaveBeenCalled();
+  });
+
+  it('saves, says so briefly, names the saved moment, and loads it back', async () => {
+    vi.useFakeTimers();
+    saveBtn().click();
+    expect(f.spies.checkpoint).toHaveBeenCalledOnce();
+    expect(onSave).toHaveBeenCalledOnce();
+    expect(controls.hasSave()).toBe(true);
+    expect(note().hidden).toBe(false);
+    expect(note().textContent).toBe('Saved at T+1:32');
+    expect(loadBtn().disabled).toBe(false);
+    expect(loadBtn().getAttribute('aria-label')).toBe('Load save from T+1:32, 48 km');
+    vi.advanceTimersByTime(2100);
+    expect(note().hidden).toBe(true);
+
+    key('keydown', 'w');
+    loadBtn().click();
+    await vi.waitFor(() => expect(onLoad).toHaveBeenCalledOnce());
+    expect(f.spies.restoreAsync).toHaveBeenCalledWith({ t: 92, altitude: 48400 }, expect.objectContaining({ signal: expect.any(AbortSignal) }));
+    expect(f.spies.restore).not.toHaveBeenCalled();
+    expect(note().textContent).toBe('Loaded T+1:32');
+    // The steering key held at load time is let go of.
+    expect(f.input).toMatchObject({ pitch: 0, yaw: 0, throttle: 0 });
+    vi.useRealTimers();
+  });
+
+  it('refuses to save when the flight cannot be saved, and offers nothing before liftoff', () => {
+    f.spies.checkpoint.mockReturnValueOnce(null as never);
+    saveBtn().click();
+    expect(controls.hasSave()).toBe(false);
+    expect(loadBtn().disabled).toBe(true);
+    expect(onSave).not.toHaveBeenCalled();
+
+    (f.flight.record as unknown as { samples: unknown[] }).samples = [{ t: -3 }];
+    controls.update();
+    expect(saveBtn().disabled).toBe(true);
+  });
+
+  it('says the flight is over while a save exists, and clears it on load', async () => {
+    saveBtn().click();
+    f.st.ended = true;
+    controls.update();
+    expect(note().textContent).toMatch(/^Flight over\. Load save to try again/);
+    expect(saveBtn().disabled).toBe(true);
+    expect(loadBtn().disabled).toBe(false);
+    f.st.ended = false;
+    loadBtn().click();
+    await vi.waitFor(() => expect(note().textContent).toBe('Loaded T+1:32'));
+  });
+
+  describe('while loading', () => {
+    /** A load that stays pending until the test settles it. */
+    function pendingLoad() {
+      let resolve!: () => void;
+      let reject!: (e: unknown) => void;
+      let opts!: { signal: AbortSignal; onProgress(x: number): void };
+      f.spies.restoreAsync.mockImplementationOnce((_cp: unknown, o?: unknown) => {
+        opts = o as typeof opts;
+        return new Promise<void>((res, rej) => { resolve = res; reject = rej; });
+      });
+      saveBtn().click();
+      loadBtn().click();
+      return { resolve: () => resolve(), reject: (e: unknown) => reject(e), opts: () => opts };
+    }
+    const steer = (): HTMLButtonElement => labelled('Left');
+
+    it('shows the progress, disables Save, Load and steering, and puts them back when it is done', async () => {
+      const load = pendingLoad();
+      expect(note().hidden).toBe(false);
+      expect(note().textContent).toBe('Loading save… 0%');
+      expect(saveBtn().disabled).toBe(true);
+      expect(loadBtn().disabled).toBe(true);
+      expect(steer().disabled).toBe(true);
+      expect(onLoad).not.toHaveBeenCalled();
+
+      load.opts().onProgress(0.42);
+      expect(note().textContent).toBe('Loading save… 42%');
+      // The per-frame refresh leaves the progress note alone, and the buttons dead.
+      controls.update();
+      expect(note().textContent).toBe('Loading save… 42%');
+      expect(saveBtn().disabled).toBe(true);
+      // Keys and a second tap do nothing.
+      key('keydown', 'w');
+      key('keyup', 'w');
+      expect(f.st.manual).toBe(false);
+      loadBtn().click();
+      expect(f.spies.restoreAsync).toHaveBeenCalledOnce();
+
+      load.opts().onProgress(1);
+      expect(note().textContent).toBe('Loading save… 99%');
+      load.resolve();
+      await vi.waitFor(() => expect(onLoad).toHaveBeenCalledOnce());
+      expect(note().textContent).toBe('Loaded T+1:32');
+      expect(saveBtn().disabled).toBe(false);
+      expect(loadBtn().disabled).toBe(false);
+      expect(steer().disabled).toBe(false);
+    });
+
+    it('says so when the load fails, and gives the buttons back', async () => {
+      const load = pendingLoad();
+      load.reject(new Error('boom'));
+      await vi.waitFor(() => expect(note().textContent).toBe('Could not load the save.'));
+      expect(onLoad).not.toHaveBeenCalled();
+      expect(loadBtn().disabled).toBe(false);
+    });
+
+    it('aborts when the flight controls are closed or a new flight starts', async () => {
+      let load = pendingLoad();
+      controls.setFlight(null);
+      expect(load.opts().signal.aborted).toBe(true);
+      expect(note().hidden).toBe(true);
+      load.resolve();
+      await Promise.resolve();
+      expect(onLoad).not.toHaveBeenCalled();
+
+      controls.setFlight(f.flight);
+      controls.update();
+      load = pendingLoad();
+      const next = fakeFlight();
+      controls.setFlight(next.flight);
+      expect(load.opts().signal.aborted).toBe(true);
+      controls.update();
+      expect(loadBtn().disabled).toBe(true); // the new flight has no save
+      expect(saveBtn().disabled).toBe(false);
+      expect(note().hidden).toBe(true);
+      load.reject(Object.assign(new Error('x'), { name: 'AbortError' }));
+      await Promise.resolve();
+      expect(note().hidden).toBe(true);
+      expect(onLoad).not.toHaveBeenCalled();
+    });
+  });
+
+  it('forgets the save with a new flight or when the flight goes away', () => {
+    saveBtn().click();
+    expect(controls.hasSave()).toBe(true);
+    controls.setFlight(fakeFlight().flight);
+    expect(controls.hasSave()).toBe(false);
+    expect(loadBtn().disabled).toBe(true);
+    expect(note().hidden).toBe(true);
+    saveBtn().click();
+    controls.setFlight(null);
+    expect(controls.hasSave()).toBe(false);
   });
 });
 

@@ -13,7 +13,9 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { loadSharedTexture } from '../render/textureCache';
-import type { Vec3 } from '../types';
+import { R_EARTH, type Vec3 } from '../types';
+import { predictPath } from '../render/predictPath';
+import { apsisLabel, roundKm } from '../render/pathLabel';
 import { appToEci } from '../mission/adapter';
 import type { VehicleSpec } from '../mission/engine';
 import { coastPathCapacity, coastPathInto } from '../mission/predict';
@@ -905,6 +907,193 @@ export function createMissionView(domElement: HTMLElement): MissionView {
   let coastValidT = -Infinity;
   let orbitLine: THREE.Line | null = null;
 
+  // Live predicted Kepler path (engines off) with apoapsis / periapsis markers.
+  const PREDICT_SEGMENTS = 180;
+  let predictLine: THREE.Line | null = null;
+  let predictPositions: THREE.BufferAttribute | null = null;
+  let apoMarker: THREE.Sprite | null = null;
+  let periMarker: THREE.Sprite | null = null;
+  let lastPredictT = NaN;
+
+  // Text labels next to the markers: constant screen size, canvas redrawn only when the text changes.
+  interface PathLabel {
+    sprite: THREE.Sprite;
+    ctx: CanvasRenderingContext2D;
+    tex: THREE.CanvasTexture;
+    key: number;
+  }
+  const LABEL_W = 256;
+  const LABEL_H = 64;
+  const LABEL_SCALE = (0.012 / 32) * 1.6; // 1.6x the markers' screen scale: at 1x the text read as about 7 px
+  let apoLabel: PathLabel | null = null;
+  let periLabel: PathLabel | null = null;
+  let impactLabel: PathLabel | null = null;
+  let labelFont = '"JetBrains Mono", ui-monospace, Menlo, Consolas, monospace';
+
+  function makeLabel(name: string): PathLabel | null {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = LABEL_W;
+      canvas.height = LABEL_H;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      const tex = new THREE.CanvasTexture(canvas);
+      const mat = new THREE.SpriteMaterial({ map: tex, sizeAttenuation: false, depthTest: false, transparent: true });
+      const sprite = new THREE.Sprite(mat);
+      sprite.name = name;
+      sprite.scale.set(LABEL_W * LABEL_SCALE, LABEL_H * LABEL_SCALE, 1);
+      sprite.center.set(-0.06, 0.5); // text starts just right of the marker, vertically centred
+      sprite.renderOrder = 101;
+      sprite.frustumCulled = false;
+      sprite.visible = false;
+      return { sprite, ctx, tex, key: NaN };
+    } catch {
+      return null;
+    }
+  }
+
+  function drawLabel(l: PathLabel, text: string): void {
+    const ctx = l.ctx;
+    ctx.clearRect(0, 0, LABEL_W, LABEL_H);
+    ctx.font = `600 20px ${labelFont}`;
+    ctx.textBaseline = 'middle';
+    const w = Math.min(LABEL_W - 2, Math.ceil(ctx.measureText(text).width) + 16);
+    ctx.fillStyle = 'rgba(6, 10, 18, 0.72)';
+    ctx.beginPath();
+    if (typeof ctx.roundRect === 'function') ctx.roundRect(1, 16, w, 32, 8);
+    else ctx.rect(1, 16, w, 32);
+    ctx.fill();
+    ctx.fillStyle = '#ffffff';
+    ctx.fillText(text, 9, 33);
+    l.tex.needsUpdate = true;
+  }
+
+  function showApsisLabel(l: PathLabel | null, kind: 'Ap' | 'Pe', alt: number | null, at: readonly number[] | null): void {
+    if (!l) return;
+    if (!at || alt === null) {
+      l.sprite.visible = false;
+      return;
+    }
+    const key = roundKm(alt / 1000);
+    if (key !== l.key) {
+      l.key = key;
+      drawLabel(l, apsisLabel(kind, alt));
+    }
+    l.sprite.position.set(at[0], at[1], at[2]);
+    l.sprite.visible = true;
+  }
+
+  function hideLabels(): void {
+    if (apoLabel) apoLabel.sprite.visible = false;
+    if (periLabel) periLabel.sprite.visible = false;
+    if (impactLabel) impactLabel.sprite.visible = false;
+  }
+
+  function makeMarkerSprite(name: string, color: number): THREE.Sprite | null {
+    try {
+      const canvas = document.createElement('canvas');
+      canvas.width = 32;
+      canvas.height = 32;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return null;
+      const css = `#${color.toString(16).padStart(6, '0')}`;
+      ctx.fillStyle = css;
+      ctx.beginPath();
+      ctx.arc(16, 16, 6, 0, Math.PI * 2);
+      ctx.fill();
+      ctx.strokeStyle = css;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(16, 16, 12, 0, Math.PI * 2);
+      ctx.stroke();
+      const tex = new THREE.CanvasTexture(canvas);
+      const mat = new THREE.SpriteMaterial({ map: tex, sizeAttenuation: false, depthTest: false, transparent: true });
+      const sprite = new THREE.Sprite(mat);
+      sprite.name = name;
+      sprite.scale.set(0.012, 0.012, 1);
+      sprite.renderOrder = 100;
+      sprite.frustumCulled = false;
+      sprite.visible = false;
+      return sprite;
+    } catch {
+      return null;
+    }
+  }
+
+  function disposePredict(): void {
+    if (predictLine) {
+      worldGroup.remove(predictLine);
+      predictLine.geometry.dispose();
+      (predictLine.material as THREE.Material).dispose();
+      predictLine = null;
+    }
+    for (const m of [apoMarker, periMarker]) {
+      if (!m) continue;
+      worldGroup.remove(m);
+      m.material.map?.dispose();
+      m.material.dispose();
+    }
+    for (const l of [apoLabel, periLabel, impactLabel]) {
+      if (!l) continue;
+      worldGroup.remove(l.sprite);
+      l.tex.dispose();
+      l.sprite.material.dispose();
+    }
+    apoLabel = null;
+    periLabel = null;
+    impactLabel = null;
+    apoMarker = null;
+    periMarker = null;
+    predictPositions = null;
+    lastPredictT = NaN;
+  }
+
+  function updatePredict(t: number, pos: Vec3, vel: Vec3, apoAlt?: number, periAlt?: number): void {
+    if (!predictLine || !predictPositions) return;
+    if (Number.isFinite(lastPredictT) && Math.abs(t - lastPredictT) < 0.5) return;
+    lastPredictT = t;
+    const altitude = Math.hypot(pos[0], pos[1], pos[2]) - R_EARTH;
+    const speed = Math.hypot(vel[0], vel[1], vel[2]);
+    const path = altitude < 1000 && speed < 1000 ? null : predictPath(pos, vel, { segments: PREDICT_SEGMENTS });
+    if (!path || path.points.length < 2) {
+      predictLine.visible = false;
+      if (apoMarker) apoMarker.visible = false;
+      if (periMarker) periMarker.visible = false;
+      hideLabels();
+      return;
+    }
+    const arr = predictPositions.array as Float32Array;
+    const n = Math.min(path.points.length, PREDICT_SEGMENTS + 2);
+    for (let i = 0; i < n; i++) {
+      const q = path.points[i];
+      arr[i * 3] = q[0];
+      arr[i * 3 + 1] = q[1];
+      arr[i * 3 + 2] = q[2];
+    }
+    predictPositions.needsUpdate = true;
+    predictLine.geometry.setDrawRange(0, n);
+    predictLine.visible = true;
+    if (apoMarker) {
+      apoMarker.visible = path.apoapsis !== null;
+      if (path.apoapsis) apoMarker.position.set(path.apoapsis[0], path.apoapsis[1], path.apoapsis[2]);
+    }
+    if (periMarker) {
+      periMarker.visible = path.periapsis !== null;
+      if (path.periapsis) periMarker.position.set(path.periapsis[0], path.periapsis[1], path.periapsis[2]);
+    }
+    // The telemetry's own figures where it has them, so the label and the panel never disagree.
+    showApsisLabel(apoLabel, 'Ap', apoAlt ?? path.apoapsisAltitude, apoMarker?.visible ? path.apoapsis : null);
+    showApsisLabel(periLabel, 'Pe', periAlt ?? path.periapsisAltitude, periMarker?.visible ? path.periapsis : null);
+    if (impactLabel) {
+      const show = !path.closed && !path.escapes;
+      impactLabel.sprite.visible = show;
+      if (show) {
+        const q = path.points[n - 1];
+        impactLabel.sprite.position.set(q[0], q[1], q[2]);
+      }
+    }
+  }
+
   const iipGeo = new THREE.RingGeometry(60_000, 120_000, 32);
   iipGeo.rotateX(-Math.PI / 2);
   const iipMat = new THREE.MeshBasicMaterial({ color: 0xff5d6c, side: THREE.DoubleSide, depthTest: false });
@@ -1003,6 +1192,7 @@ export function createMissionView(domElement: HTMLElement): MissionView {
       (orbitLine.material as THREE.Material).dispose();
       orbitLine = null;
     }
+    disposePredict();
     lastCoastT = NaN;
     lastCoastMs = -Infinity;
     coastPositions = null;
@@ -1329,6 +1519,36 @@ export function createMissionView(domElement: HTMLElement): MissionView {
       coastLine.visible = false;
       earthGroup.add(coastLine);
 
+      const predictGeo = new THREE.BufferGeometry();
+      predictPositions = new THREE.BufferAttribute(new Float32Array((PREDICT_SEGMENTS + 2) * 3), 3);
+      predictPositions.setUsage(THREE.DynamicDrawUsage);
+      predictGeo.setAttribute('position', predictPositions);
+      predictGeo.setDrawRange(0, 0);
+      predictLine = new THREE.Line(predictGeo, new THREE.LineBasicMaterial({ color: 0x6fe3ff, transparent: true, opacity: 0.85 }));
+      predictLine.name = 'mission-predicted-path';
+      predictLine.frustumCulled = false;
+      predictLine.visible = false;
+      worldGroup.add(predictLine);
+      apoMarker = makeMarkerSprite('mission-apoapsis-marker', 0x6fe3ff);
+      periMarker = makeMarkerSprite('mission-periapsis-marker', 0xffb454);
+      if (apoMarker) worldGroup.add(apoMarker);
+      if (periMarker) worldGroup.add(periMarker);
+      try {
+        const f = getComputedStyle(document.documentElement).getPropertyValue('--sfb-mono').trim();
+        if (f) labelFont = f;
+      } catch {
+        /* keep default stack */
+      }
+      apoLabel = makeLabel('mission-apoapsis-label');
+      periLabel = makeLabel('mission-periapsis-label');
+      impactLabel = makeLabel('mission-impact-label');
+      if (impactLabel) {
+        drawLabel(impactLabel, 'Impact');
+        impactLabel.key = 0;
+      }
+      for (const l of [apoLabel, periLabel, impactLabel]) if (l) worldGroup.add(l.sprite);
+      lastPredictT = NaN;
+
       const perigeeAlt = nextRecord.outcome?.perigeeAltitude ?? nextRecord.orbit?.periapsis ?? -Infinity;
       if (perigeeAlt > 80_000) {
         const last = nextRecord.samples[nextRecord.samples.length - 1];
@@ -1472,6 +1692,8 @@ export function createMissionView(domElement: HTMLElement): MissionView {
         }
       }
     }
+
+    updatePredict(t, snap.pos, snap.vel, snap.apoapsis, snap.periapsis);
 
     if (snap.iip) {
       const p = latLonToApp(snap.iip.latDeg, snap.iip.lonDeg, 0, RE_EQ + 500);

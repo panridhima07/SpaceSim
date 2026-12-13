@@ -121,8 +121,18 @@ export interface PilotState {
   nav?: PilotNav;
 }
 
+/**
+ * A saved moment of a piloted flight. Opaque: hand it back to restore() of the flight that made it.
+ */
+export interface PilotCheckpoint {
+  /** Mission time of the saved moment, s (0 is liftoff). */
+  readonly t: number;
+  /** Altitude at the saved moment, m. */
+  readonly altitude: number;
+}
+
 export interface PilotedFlight {
-  /** Grows as the flight goes. The same object for the whole flight. */
+  /** Grows as the flight goes. The same object for the whole flight, restores included. */
   readonly record: FlightRecord;
   readonly ended: boolean;
   /** Bumped whenever the timeline markers change. */
@@ -134,6 +144,41 @@ export interface PilotedFlight {
   setThrottle(level: number): void;
   /** Fly `dt` more seconds of simulated time. */
   advance(dt: number): void;
+  /**
+   * Save the flight as it is now. Null before liftoff and once the flight has ended (or been
+   * finished): there is nothing worth coming back to. Taking one does not change the flight.
+   */
+  checkpoint(): PilotCheckpoint | null;
+  /**
+   * Go back to a checkpoint of this flight, also after the flight has ended. Puts back the
+   * whole simulation, the pilot's mode, hold, command and throttle, and cuts the record back to
+   * the saved moment; the same record object stays in use and markerVersion changes. Held
+   * steering keys read as released afterwards. Throws for another flight's checkpoint, after
+   * finish() and while a restoreAsync() is running. Replays the flight from the pad in one go,
+   * so a long flight freezes the page for a moment (about 0.5 s per 100 s flown): prefer
+   * restoreAsync() in a UI.
+   */
+  restore(checkpoint: PilotCheckpoint): void;
+  /**
+   * Same result as restore(), but the replay runs on a spare simulation in slices of at most
+   * `budgetMs` of wall time (default 12), yielding with setTimeout(0) between them, so the page
+   * keeps painting. `onProgress` gets 0..1 after each slice (the last call is 1).
+   *
+   * While it runs the flight is inert: advance, setInput, setHold, setManual, setThrottle and
+   * checkpoint do nothing (nothing is logged) and `restoring` is true. state() and `record`
+   * show the flight as it was before the call, unchanged; the record only changes in the one
+   * synchronous step that finishes the load, so it never shows a half state.
+   *
+   * Aborting through `signal` (or calling finish()) leaves the flight exactly as it was and
+   * rejects with an AbortError. Rejects (does not throw) for another flight's checkpoint, after
+   * finish(), and when a restore is already running.
+   */
+  restoreAsync(
+    checkpoint: PilotCheckpoint,
+    opts?: { budgetMs?: number; onProgress?(fraction: number): void; signal?: AbortSignal },
+  ): Promise<void>;
+  /** True while restoreAsync() is replaying; the flight ignores controls until it settles. */
+  readonly restoring: boolean;
   /** Fill in the orbit, outcome and fault report. Call once, when the flight has ended. */
   finish(): FlightRecord;
 }
@@ -166,9 +211,18 @@ function padLiftoffTime(def: MissionDef, step: number): number {
   return sim.liftoffTime;
 }
 
-export function startPilotedFlight(def: MissionDef): PilotedFlight {
+type CoreFlight = Omit<PilotedFlight, 'checkpoint' | 'restore' | 'restoreAsync' | 'restoring'> & {
+  /**
+   * Make `target` (the flight's shared record object) hold this flight's record, keeping the
+   * identity of the target and of its arrays, and write into it from now on. For a flight built
+   * on a spare record.
+   */
+  adopt(target: FlightRecord): void;
+};
+
+/** One run of the simulation from the pad, growing a record of its own (see adopt()). */
+function buildFlight(def: MissionDef, liftoffAt: number): CoreFlight {
   const padStep = def.config.dt ?? 0.02;
-  const liftoffAt = padLiftoffTime(def, padStep);
   const vehicle = def.vehicle();
   const autopilot = new AscentAutopilot(def.ascent);
   const monitor = def.faults ? new FaultMonitor(vehicle, def.faults()) : undefined;
@@ -284,9 +338,11 @@ export function startPilotedFlight(def: MissionDef): PilotedFlight {
     },
   });
 
-  const samples: FlightSample[] = [];
-  const stageSeparation: (number | null)[] = sim.rt.stages.map(() => null);
-  const record: FlightRecord = {
+  let samples: FlightSample[] = [];
+  let stageSeparation: (number | null)[] = [];
+  for (let i = 0; i < sim.rt.stages.length; i++) stageSeparation.push(null);
+  let iipTrack: NonNullable<FlightRecord['iipTrack']> = [];
+  let record: FlightRecord = {
     source: 'mission',
     samples,
     markers: [],
@@ -296,7 +352,28 @@ export function startPilotedFlight(def: MissionDef): PilotedFlight {
     earth: { angleAtLiftoff: sim.earthAngle + OMEGA_EARTH * liftoffAt, rate: OMEGA_EARTH },
     epochJD: sim.epochJD,
     liftoffSimTime: liftoffAt,
-    iipTrack: [],
+    iipTrack,
+  };
+
+  const adopt = (target: FlightRecord): void => {
+    if (target === record) return;
+    // Keep the target's arrays (callers may hold them): fill them with this flight's contents.
+    const into = <T>(old: T[] | undefined, from: T[]): T[] => {
+      const arr = old ?? [];
+      arr.length = 0;
+      for (const x of from) arr.push(x);
+      return arr;
+    };
+    const nextSamples = into(target.samples, samples);
+    const nextSeparation = into(target.stageSeparation, stageSeparation);
+    const nextIip = into(target.iipTrack, iipTrack);
+    // Drop whatever finish() or the old run left on it (outcome, orbit, faults ...).
+    for (const key of Object.keys(target)) delete (target as unknown as Record<string, unknown>)[key];
+    Object.assign(target, record, { samples: nextSamples, stageSeparation: nextSeparation, iipTrack: nextIip });
+    samples = nextSamples;
+    stageSeparation = nextSeparation;
+    iipTrack = nextIip;
+    record = target;
   };
 
   let priorAttached = sim.rt.stages.map((st) => st.attached);
@@ -437,7 +514,8 @@ export function startPilotedFlight(def: MissionDef): PilotedFlight {
   };
 
   return {
-    record,
+    get record() { return record; },
+    adopt,
     get ended() { return done(); },
     get markerVersion() { return markerVersion; },
     state: (): PilotState => {
@@ -493,4 +571,230 @@ export function startPilotedFlight(def: MissionDef): PilotedFlight {
     advance,
     finish,
   };
+}
+
+/** A control change; the log keeps these apart from the step sizes. */
+type LogOp =
+  | { k: 'manual'; on: boolean }
+  | { k: 'hold'; hold: PilotHold }
+  | { k: 'input'; input: Partial<PilotInput> }
+  | { k: 'throttle'; level: number };
+
+/**
+ * How many step sizes (or control changes) a log segment holds before it is sealed. Also the
+ * most a checkpoint ever has to copy.
+ */
+export const LOG_CHUNK = 4096;
+
+/**
+ * A sealed, immutable stretch of the log. `dts` are the advance(dt) step sizes in order (a
+ * Float64Array, 8 bytes each: 10 minutes at 60 fps is about 290 kB). `ops` are the control
+ * changes, sparse, each applied just before step number `at` of this segment (at === dts.length
+ * means after the last step). Segments link back to the one before, so a checkpoint is a single
+ * pointer and several checkpoints, also of branches that were abandoned by a restore, share
+ * everything they have in common.
+ */
+interface LogSegment {
+  readonly parent: LogSegment | null;
+  readonly dts: Float64Array;
+  readonly ops: readonly { readonly at: number; readonly op: LogOp }[];
+  /** Total step sizes from the start of the flight through this segment. */
+  readonly steps: number;
+}
+
+const checkpoints = new WeakMap<PilotCheckpoint, { owner: object; head: LogSegment | null }>();
+
+/**
+ * What a checkpoint costs to make and to hold, for tests: the entries in its newest segment
+ * (never more than LOG_CHUNK, whatever the flight length), and how many it shares with others.
+ */
+export function checkpointCost(cp: PilotCheckpoint): { ownEntries: number; segments: number } {
+  const saved = checkpoints.get(cp);
+  let segments = 0;
+  for (let n = saved?.head ?? null; n; n = n.parent) segments++;
+  return { ownEntries: saved?.head ? saved.head.dts.length + saved.head.ops.length : 0, segments };
+}
+
+/** Walks a saved log from the pad, one step size at a time, applying the control changes between. */
+function logCursor(head: LogSegment | null): { steps: number; step(core: CoreFlight): boolean } {
+  const chain: LogSegment[] = [];
+  for (let n = head; n; n = n.parent) chain.push(n);
+  chain.reverse();
+  let ni = 0, i = 0, oi = 0;
+  return {
+    steps: head?.steps ?? 0,
+    step(core: CoreFlight): boolean {
+      while (ni < chain.length) {
+        const seg = chain[ni];
+        while (oi < seg.ops.length && seg.ops[oi].at <= i) play(core, seg.ops[oi++].op);
+        if (i < seg.dts.length) {
+          core.advance(seg.dts[i++]);
+          return true;
+        }
+        ni++; i = 0; oi = 0;
+      }
+      return false;
+    },
+  };
+}
+
+function play(flight: CoreFlight, op: LogOp): void {
+  if (op.k === 'manual') flight.setManual(op.on);
+  else if (op.k === 'hold') flight.setHold(op.hold);
+  else if (op.k === 'input') flight.setInput(op.input);
+  else flight.setThrottle(op.level);
+}
+
+const abortError = (): Error => new DOMException('The load was cancelled.', 'AbortError');
+
+/**
+ * Save points work by replay: the simulation (its autopilot, fault monitor and solver state
+ * are private to the physics library) cannot be copied, but it is deterministic, so a flight is
+ * its sequence of control changes and step sizes. That log is append-only and stored compactly
+ * (see LogSegment); a checkpoint is a pointer into it, and restore() flies a fresh simulation
+ * through it again.
+ *
+ * The step sizes cannot be merged: the integrator's result depends on the exact dt sequence.
+ */
+export function startPilotedFlight(def: MissionDef): PilotedFlight {
+  const liftoffAt = padLiftoffTime(def, def.config.dt ?? 0.02);
+  let core = buildFlight(def, liftoffAt);
+  const record = core.record;
+  const owner = {};
+  /** The sealed part of the log; the live tail below follows it. */
+  let head: LogSegment | null = null;
+  let tailDts = new Float64Array(LOG_CHUNK);
+  let tailN = 0;
+  let tailOps: { at: number; op: LogOp }[] = [];
+  /** Added to the core's marker counter so it never repeats across restores. */
+  let versionBase = 0;
+  let finished = false;
+  let restoring = false;
+  /** Stops the restoreAsync that is running, if any. */
+  let cancelRestore: (() => void) | null = null;
+
+  /** Move the tail into an immutable segment; returns the log's head. */
+  const seal = (): LogSegment | null => {
+    if (tailN === 0 && tailOps.length === 0) return head;
+    head = { parent: head, dts: tailDts.slice(0, tailN), ops: tailOps, steps: (head?.steps ?? 0) + tailN };
+    tailN = 0;
+    tailOps = [];
+    return head;
+  };
+  const logOp = (op: LogOp): void => {
+    if (tailOps.length >= LOG_CHUNK) seal();
+    tailOps.push({ at: tailN, op });
+  };
+  const logStep = (dt: number): void => {
+    tailDts[tailN++] = dt;
+    if (tailN === LOG_CHUNK) seal();
+  };
+
+  /** Swap a replayed flight in: the shared record takes its contents, the log continues from `to`. */
+  const commit = (next: CoreFlight, to: LogSegment | null): void => {
+    next.adopt(record);
+    versionBase += core.markerVersion + 1;
+    core = next;
+    head = to;
+    tailN = 0;
+    tailOps = [];
+  };
+
+  const validate = (cp: PilotCheckpoint): { owner: object; head: LogSegment | null } => {
+    const saved = checkpoints.get(cp);
+    if (!saved || saved.owner !== owner) throw new Error('That save belongs to another flight.');
+    if (finished) throw new Error('The flight has been finished and cannot be restored.');
+    if (restoring) throw new Error('A load is already in progress.');
+    return saved;
+  };
+
+  const flight: PilotedFlight = {
+    record,
+    get ended() { return core.ended; },
+    get markerVersion() { return versionBase + core.markerVersion; },
+    get restoring() { return restoring; },
+    state: () => core.state(),
+    setManual(on: boolean): void {
+      if (restoring) return;
+      logOp({ k: 'manual', on });
+      core.setManual(on);
+    },
+    setHold(hold: PilotHold): void {
+      if (restoring) return;
+      logOp({ k: 'hold', hold });
+      core.setHold(hold);
+    },
+    setInput(input: Partial<PilotInput>): void {
+      if (restoring) return;
+      logOp({ k: 'input', input: { ...input } });
+      core.setInput(input);
+    },
+    setThrottle(level: number): void {
+      if (restoring) return;
+      logOp({ k: 'throttle', level });
+      core.setThrottle(level);
+    },
+    advance(dt: number): void {
+      if (restoring || core.ended || !(dt > 0)) return;
+      logStep(dt);
+      core.advance(dt);
+    },
+    checkpoint(): PilotCheckpoint | null {
+      const newest = record.samples[record.samples.length - 1];
+      if (restoring || finished || core.ended || !newest || !(newest.t >= 0)) return null;
+      const cp: PilotCheckpoint = Object.freeze({ t: newest.t, altitude: newest.altitude });
+      checkpoints.set(cp, { owner, head: seal() });
+      return cp;
+    },
+    restore(cp: PilotCheckpoint): void {
+      const saved = validate(cp);
+      const next = buildFlight(def, liftoffAt);
+      const cursor = logCursor(saved.head);
+      while (cursor.step(next)) { /* replay */ }
+      commit(next, saved.head);
+    },
+    async restoreAsync(cp, opts = {}): Promise<void> {
+      const saved = validate(cp);
+      const { signal, onProgress } = opts;
+      const budget = Math.max(0, opts.budgetMs ?? 12);
+      if (signal?.aborted) throw abortError();
+      const next = buildFlight(def, liftoffAt);
+      const cursor = logCursor(saved.head);
+      let aborted = false;
+      const cancel = (): void => { aborted = true; };
+      signal?.addEventListener('abort', cancel);
+      cancelRestore = cancel;
+      restoring = true;
+      let played = 0;
+      try {
+        for (;;) {
+          const sliceStart = performance.now();
+          let more = true;
+          // At least one step per slice, so a tiny budget still gets there.
+          do {
+            more = cursor.step(next);
+            if (more) played++;
+          } while (more && !aborted && performance.now() - sliceStart < budget);
+          if (aborted) throw abortError();
+          if (!more) break;
+          onProgress?.(Math.min(1, played / Math.max(1, cursor.steps)));
+          await new Promise<void>((resolve) => setTimeout(resolve, 0));
+          if (aborted) throw abortError();
+        }
+        commit(next, saved.head);
+      } finally {
+        signal?.removeEventListener('abort', cancel);
+        if (cancelRestore === cancel) cancelRestore = null;
+        restoring = false;
+      }
+      onProgress?.(1);
+    },
+    finish(): FlightRecord {
+      // A load in progress is dropped: the flight as it is now is the one that ends.
+      cancelRestore?.();
+      finished = true;
+      return core.finish();
+    },
+  };
+  return flight;
 }

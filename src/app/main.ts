@@ -2298,7 +2298,8 @@ function startPilot(): void {
   pilotMarkerVersion = flight.markerVersion;
   lastPilotPathMs = -Infinity;
   missionWarp = 1;
-  pilotControls.setFlight(flight);
+  const aim = missionDef.ascent.target;
+  pilotControls.setFlight(flight, { periapsis: aim.perigeeAltitude, apoapsis: aim.apogeeAltitude ?? aim.perigeeAltitude });
   pilotControls.update();
 }
 
@@ -2307,7 +2308,8 @@ function endPilot(): void {
   const flight = pilotFlight;
   if (!flight) return;
   const record = flight.finish();
-  applyMissionRecord(record);
+  // A flight the player flew counts toward their best stars; the built-in replay does not.
+  applyMissionRecord(record, true);
   missionT = record.samples[record.samples.length - 1].t;
   missionPlaying = false;
   missionView.setTime(missionT);
@@ -2319,7 +2321,8 @@ function endPilot(): void {
 function stepPilot(realDt: number, now: number): boolean {
   const flight = pilotFlight;
   if (!flight) return false;
-  if (missionPlaying && !flight.ended) {
+  // A save being loaded keeps the flight still until it has settled.
+  if (missionPlaying && !flight.ended && !flight.restoring) {
     // A stalled tab must not turn into one enormous physics step.
     flight.advance(Math.min(realDt, 0.1) * Math.min(missionWarp, PILOT_MAX_WARP));
   }
@@ -2334,11 +2337,29 @@ function stepPilot(realDt: number, now: number): boolean {
     missionUi.setRecord(flight.record, missionDef);
   }
   pilotControls.update();
-  if (flight.ended) endPilot();
+  // With a save point the flight stays up after it ends, so "Load save" can bring it back;
+  // the close button then ends it as usual.
+  if (flight.ended && !pilotControls.hasSave()) endPilot();
   return true;
 }
 
-function applyMissionRecord(record: FlightRecord): void {
+/** The flight was just put back to the save point: bring the view and clock back to it. */
+function onPilotLoaded(): void {
+  const flight = pilotFlight;
+  if (!flight) return;
+  const samples = flight.record.samples;
+  missionT = samples[samples.length - 1].t;
+  missionPlaying = true;
+  missionWarp = 1;
+  pilotMarkerVersion = flight.markerVersion;
+  lastPilotPathMs = performance.now();
+  missionUi.setRecord(flight.record, missionDef);
+  missionView.refreshPath();
+  missionView.setTime(missionT);
+  requestRender();
+}
+
+function applyMissionRecord(record: FlightRecord, earnsStars = false): void {
   // Showing any flight, including a finished live one as a replay, ends live flying.
   if (pilotFlight) {
     pilotFlight = null;
@@ -2349,7 +2370,7 @@ function applyMissionRecord(record: FlightRecord): void {
   missionT = record.samples[0]?.t ?? 0;
   missionPlaying = true;
   missionView.setRecord(record, missionDef);
-  missionUi.setRecord(record, missionDef);
+  missionUi.setRecord(record, missionDef, { earnsStars });
   missionUi.setError(null);
   if (record.samples.length > 0) {
     lastMissionUiMs = performance.now();
@@ -2489,6 +2510,7 @@ const missionUi = createMissionUI(app, {
 const pilotControls = createPilotControls(app.querySelector<HTMLElement>('.msn-root')!, {
   onStart: () => startPilot(),
   onEnd: () => endPilot(),
+  onLoad: () => onPilotLoaded(),
 });
 
 function enterMission(id?: string): void {
