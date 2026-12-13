@@ -251,6 +251,70 @@ describe('manual flight controller', () => {
     expect(manual.tick(0.1)).toBeCloseTo(0.025);
   });
 
+  describe('warp guard', () => {
+    const mode = (): string => document.querySelector('.fdk-mode')!.textContent!;
+    const warpUp = (n: number): void => { for (let i = 0; i < n; i++) manual.warpBy(1); };
+
+    it('steps the warp down while the engine burns and says why', () => {
+      warpUp(4); // x5 on the pad, where nothing limits it
+      key('keydown', ' ');
+      sim.step(0.5, manual.controls());
+      expect(sim.state.thrust).toBeGreaterThan(0);
+      expect(manual.tick(0.1)).toBeCloseTo(0.2);
+      manual.update();
+      expect(mode()).toBe('Warp slowed: engine burning');
+      expect(document.querySelector('.fdk-warp-text')!.textContent).toBe('×2');
+    });
+
+    it('refuses to raise the warp past the limit, then allows it once the limit is gone', () => {
+      key('keydown', ' ');
+      sim.step(0.5, manual.controls());
+      warpUp(3); // 0.5, 1, 2
+      expect(manual.tick(0.1)).toBeCloseTo(0.2);
+      manual.warpBy(1);
+      expect(mode()).toBe('Warp limited: engine burning');
+      expect(manual.tick(0.1)).toBeCloseTo(0.2);
+      key('keydown', 'x');
+      document.querySelector<HTMLButtonElement>('.fdk-engine')!.click(); // engine off
+      sim.step(0.05, manual.controls());
+      manual.warpBy(1);
+      expect(manual.tick(0.1)).toBeCloseTo(0.5);
+    });
+
+    it('does not touch 1x or slower', () => {
+      key('keydown', ' ');
+      sim.step(0.5, manual.controls());
+      expect(manual.tick(0.1)).toBeCloseTo(0.025);
+      warpUp(2); // x1
+      expect(manual.tick(0.1)).toBeCloseTo(0.1);
+      manual.update();
+      expect(mode()).toBe('Manual');
+    });
+
+    it('drops to 1x before the chute height when falling with the chute packed', () => {
+      warpUp(4);
+      key('keydown', ' ');
+      for (let i = 0; i < 20000 && !sim.events.some((e) => e.type === 'apogee'); i++) sim.step(0.05, manual.controls());
+      for (let i = 0; i < 20000 && !sim.done && sim.state.altitude > 300; i++) sim.step(0.05, manual.controls());
+      expect(sim.done).toBe(false);
+      expect(manual.tick(0.1)).toBeCloseTo(0.1);
+      manual.update();
+      expect(mode()).toBe('Warp slowed: chute height soon');
+    });
+
+    it('lets the notice lapse after a few real seconds', () => {
+      warpUp(4);
+      key('keydown', ' ');
+      sim.step(0.5, manual.controls());
+      manual.tick(0.1);
+      manual.update();
+      expect(mode()).toContain('Warp slowed');
+      for (let i = 0; i < 40; i++) manual.tick(0.1);
+      manual.update();
+      expect(mode()).toBe('Manual');
+    });
+  });
+
   it('takes no keys, pauses or warps while inactive', () => {
     manual.exit();
     for (const k of [' ', 'x', 'd', 'f', 'v', 'e']) {

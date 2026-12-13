@@ -4,6 +4,8 @@
 
 import type { PilotState, PilotedFlight } from '../mission/pilot';
 import { DECK_FINE_SCALE, createFlightDeck, type DeckInput, type DeckState } from './flightDeck';
+import { createNavball } from './navball';
+import { navballAttitude } from './navballMath';
 
 export interface PilotControls {
   /** The flight being flown, or null when none is. Shows or hides the deck. */
@@ -35,6 +37,7 @@ const pushed = (now: number, before: number): boolean => now !== 0 && Math.sign(
 
 function deckState(s: PilotState, onPad: boolean, toLiftoffS = 0): DeckState {
   const prograde = s.manual && s.hold === 'prograde';
+  const retrograde = s.manual && s.hold === 'retrograde';
   // The nose as it is; the arrow shows where it is still heading while it catches the command up.
   const nose = s.noseTiltDeg.toFixed(0), want = s.tiltDeg.toFixed(0);
   const burning = s.engineThrottle !== null || s.solidBurning;
@@ -46,9 +49,9 @@ function deckState(s: PilotState, onPad: boolean, toLiftoffS = 0): DeckState {
     engineOn: burning,
     engineText: 'Auto',
     engineDisabled: true,
-    activeToggles: prograde ? ['airflow'] : [],
+    activeToggles: prograde ? ['airflow'] : retrograde ? ['retrograde'] : [],
     // The arrows are greyed out on the pad: say when they come alive.
-    modeText: onPad ? (toLiftoffS > 0.5 ? `Liftoff in ${Math.ceil(toLiftoffS)} s` : 'Liftoff') : !s.manual ? 'Autopilot' : prograde ? 'Manual · airflow' : 'Manual',
+    modeText: onPad ? (toLiftoffS > 0.5 ? `Liftoff in ${Math.ceil(toLiftoffS)} s` : 'Liftoff') : !s.manual ? 'Autopilot' : prograde ? 'Manual · airflow' : retrograde ? 'Manual · retrograde' : 'Manual',
     // Clamped to the pad, steering does nothing until release.
     steerDisabled: onPad,
     manual: s.manual,
@@ -94,6 +97,11 @@ export function createPilotControls(missionRoot: HTMLElement, cb: PilotControlCa
       label: 'Airflow',
       key: 'g',
       title: 'G: keep the nose on the oncoming air, like a real gravity turn',
+    }, {
+      id: 'retrograde',
+      label: 'Retrograde',
+      key: 'h',
+      title: 'H: point the tail along the flight path, nose against the oncoming air',
     }],
     onInput(input) {
       const takeOver = pushed(input.rotate, last.rotate) || pushed(input.tilt, last.tilt) || pushed(input.throttle, last.throttle);
@@ -106,10 +114,12 @@ export function createPilotControls(missionRoot: HTMLElement, cb: PilotControlCa
       flight?.setThrottle(level);
     },
     onToggle(id) {
-      if (id !== 'airflow' || !flight) return;
+      const target = id === 'airflow' ? 'prograde' : id === 'retrograde' ? 'retrograde' : null;
+      if (!target || !flight) return;
       const s = flight.state();
       if (!s.manual) flight.setManual(true);
-      flight.setHold(s.manual && s.hold === 'prograde' ? 'attitude' : 'prograde');
+      // One hold at a time: pressing the one already on lets go of it.
+      flight.setHold(s.manual && s.hold === target ? 'attitude' : target);
     },
     // The switch is shown disabled: the autopilot lights and stages the engines.
     onEngine() {},
@@ -118,6 +128,13 @@ export function createPilotControls(missionRoot: HTMLElement, cb: PilotControlCa
     isActive: () => flight !== null && !missionRoot.classList.contains('sfb-hidden'),
   });
 
+  // ---------- Attitude ball: above the toggles and steering arrows, shown while hand-flying ----------
+  const navball = createNavball();
+  navball.el.hidden = true;
+  const deckRight = missionRoot.querySelector('.fdk-right');
+  if (deckRight) deckRight.prepend(navball.el);
+  let lastHeading = 0;
+
   return {
     setFlight(next: PilotedFlight | null): void {
       // Let go on the outgoing flight; the next one starts with nothing held.
@@ -125,6 +142,7 @@ export function createPilotControls(missionRoot: HTMLElement, cb: PilotControlCa
       last = NO_INPUT;
       flight = next;
       deck.setVisible(next !== null);
+      navball.el.hidden = next === null;
       missionRoot.classList.toggle('msn-piloting', next !== null);
       startBtn.textContent = next ? 'Restart flight' : 'Fly it yourself';
     },
@@ -132,7 +150,13 @@ export function createPilotControls(missionRoot: HTMLElement, cb: PilotControlCa
       if (!flight) return;
       const newest = flight.record.samples?.[flight.record.samples.length - 1];
       const onPad = newest !== undefined && newest.t < 0;
-      deck.update(deckState(flight.state(), onPad, onPad ? -newest.t : 0));
+      const state = flight.state();
+      deck.update(deckState(state, onPad, onPad ? -newest.t : 0));
+      if (state.nav) {
+        const att = navballAttitude({ ...state.nav, lastHeadingDeg: lastHeading });
+        lastHeading = att.headingDeg;
+        navball.update(att);
+      }
     },
   };
 }

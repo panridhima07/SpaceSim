@@ -77,8 +77,21 @@ export interface PilotInput {
  * - attitude: the nose stays where it was left.
  * - prograde: the nose follows the oncoming air, the zero-angle-of-attack gravity turn real
  *   launchers fly through the thick air. Pressing a steering key switches back to attitude.
+ * - retrograde: the nose points against the oncoming air (tail first), for a braking burn.
+ *   Pressing a steering key switches back to attitude.
  */
-export type PilotHold = 'attitude' | 'prograde';
+export type PilotHold = 'attitude' | 'prograde' | 'retrograde';
+
+/** What the attitude ball needs, in the simulation's inertial axes. Velocity is the one relative to the air. */
+export interface PilotNav {
+  nose: V3;
+  /** A body-fixed vector perpendicular to the nose, the roll reference. */
+  rollUp: V3;
+  up: V3;
+  north: V3;
+  /** Velocity relative to the air (what the holds follow), all altitudes; null when it is too small to mean anything. */
+  velocity: V3 | null;
+}
 
 export interface PilotState {
   manual: boolean;
@@ -104,6 +117,8 @@ export interface PilotState {
   /** How close the vehicle is to breaking up from flying off the airflow. */
   airflow: 'ok' | 'warn' | 'danger';
   ended: boolean;
+  /** Vectors for the attitude ball. */
+  nav?: PilotNav;
 }
 
 export interface PilotedFlight {
@@ -125,6 +140,14 @@ export interface PilotedFlight {
 
 const dot = (a: V3, b: V3): number => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
 const clamp = (x: number, lo: number, hi: number): number => Math.max(lo, Math.min(hi, x));
+
+/** The body's +Y axis in world axes, from the attitude quaternion [x, y, z, w]; the roll reference. */
+function bodyY(q: readonly number[]): V3 {
+  const [ux, uy, uz, w] = q;
+  // Rotating (0, 1, 0): v + 2w (u x v) + 2 u x (u x v).
+  const tx = -2 * uz, ty = 0, tz = 2 * ux;
+  return [tx * w + (uy * tz - uz * ty), 1 + ty * w + (uz * tx - ux * tz), tz * w + (ux * ty - uy * tx)];
+}
 
 function unit(v: V3): V3 {
   const n = Math.hypot(v[0], v[1], v[2]) || 1;
@@ -216,13 +239,13 @@ export function startPilotedFlight(def: MissionDef): PilotedFlight {
         };
         stick.pitch = ease(stick.pitch, input.pitch, dt);
         stick.yaw = ease(stick.yaw, input.yaw, dt);
-        if (hold === 'prograde' && (input.pitch !== 0 || input.yaw !== 0)) hold = 'attitude';
+        if (hold !== 'attitude' && (input.pitch !== 0 || input.yaw !== 0)) hold = 'attitude';
 
-        if (hold === 'prograde') {
-          // Point along the oncoming air; on the pad and just off it, straight up.
+        if (hold === 'prograde' || hold === 'retrograde') {
+          // Point along the oncoming air (or straight against it); on the pad and just off it, straight up.
           const v = d.vRel as V3;
           if (d.speedRel > PROGRADE_MIN_SPEED) {
-            const dir = unit(v);
+            const dir = unit(hold === 'retrograde' ? [-v[0], -v[1], -v[2]] : v);
             tilt = Math.acos(clamp(dot(dir, up), -1, 1));
             const e = dot(dir, east), n = dot(dir, north);
             if (Math.hypot(e, n) > 1e-3) heading = Math.atan2(e, n);
@@ -436,6 +459,13 @@ export function startPilotedFlight(def: MissionDef): PilotedFlight {
         q: d.q,
         airflow: thick && alpha > AIRFLOW_DANGER ? 'danger' : thick && alpha > AIRFLOW_WARN ? 'warn' : 'ok',
         ended: done(),
+        nav: {
+          nose: noseDirection(sim) as V3,
+          rollUp: bodyY(sim.q),
+          up: d.up as V3,
+          north: d.north as V3,
+          velocity: d.speedRel > 1 ? ([d.vRel[0], d.vRel[1], d.vRel[2]] as V3) : null,
+        },
       };
     },
     setManual(on: boolean): void {

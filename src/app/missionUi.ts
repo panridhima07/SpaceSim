@@ -5,6 +5,9 @@ import { thrustToWeight } from '../mission/adapter';
 import type { FlightMarker, FlightRecord } from '../mission/record';
 import type { FlightSnapshot } from '../mission/snapshot';
 import { MISSIONS, getMission, type MissionDef } from '../mission/vehicles';
+import { stageBudget } from '../mission/stageDeltaV';
+import type { VehicleSpec } from '../mission/engine';
+import { createStageList } from './stageList';
 import type { MissionCameraMode } from './missionView';
 import { onBack } from './native';
 
@@ -83,6 +86,16 @@ function el<K extends keyof HTMLElementTagNameMap>(
 
 function fmtAlt(m: number): string {
   return Math.abs(m) >= 1000 ? `${(m / 1000).toFixed(1)} km` : `${Math.round(m)} m`;
+}
+
+/** 'in 42 s', 'in 4 m 12 s', 'in 1 h 03 m'; empty when there is no time to show. */
+export function formatTimeTo(s: number | null | undefined): string {
+  if (s === null || s === undefined || !Number.isFinite(s) || s < 0) return '';
+  const total = Math.round(s);
+  if (total < 60) return `in ${total} s`;
+  if (total < 3600) return `in ${Math.floor(total / 60)} m ${String(total % 60).padStart(2, '0')} s`;
+  const h = Math.floor(total / 3600);
+  return `in ${h} h ${String(Math.floor((total % 3600) / 60)).padStart(2, '0')} m`;
 }
 
 /** 'T-3.0 s' on the pad, 'T+70.0 s' in flight. */
@@ -202,6 +215,11 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
     const val = el('span', 'msn-stat-val', '—');
     statEls[key] = val;
     box.append(val);
+    if (key === 'apo' || key === 'peri') {
+      const sub = el('span', 'msn-stat-sub', '');
+      statEls[`${key}T`] = sub;
+      box.append(sub);
+    }
     telemGrid.append(box);
   }
   const propList = el('div', 'msn-prop-list');
@@ -222,7 +240,13 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
   const healthList = el('div', 'msn-health-list');
   const faultsList = el('div', 'msn-faults-list');
   healthPanel.append(healthList, faultsList);
-  colRight.append(healthPanel);
+  const stagePanel = el('section', 'sfb-panel msn-stage-panel');
+  stagePanel.append(el('h3', 'sfb-section-title', 'Stages'));
+  const stageList = createStageList();
+  stagePanel.append(stageList.el);
+  // Stages first: on a phone this column is a short scroll area and the
+  // delta-v budget is what a player looks for before the health bars.
+  colRight.append(stagePanel, healthPanel);
 
   // ---------- Outcome Banner ----------
   const outcomeBanner = el('div', 'sfb-panel msn-outcome sfb-hidden');
@@ -365,6 +389,7 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
   let currentRecord: FlightRecord | null = null;
   let initialPropellant: number[] = [];
   let stageNames: string[] = [];
+  let stageVehicle: VehicleSpec | null = null;
   let propBars: { fill: HTMLElement; val: HTMLElement }[] = [];
   let eventRows: { marker: FlightMarker; row: HTMLButtonElement }[] = [];
   let healthRows = new Map<string, { row: HTMLElement; fill: HTMLElement; val: HTMLElement; level: string }>();
@@ -478,6 +503,7 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
     propBars = [];
     const vehicle = def.vehicle();
     stageNames = vehicle.stages.map((s) => s.name);
+    stageVehicle = vehicle;
     const p0 = record.samples[0]?.propellant ?? [];
     initialPropellant = p0.slice();
 
@@ -575,6 +601,7 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
 
   function update(snapshot: FlightSnapshot, playing: boolean, warp: number): void {
     setText(statEls.t, formatMissionTime(snapshot.t));
+    if (stageVehicle) stageList.update(stageBudget(stageVehicle, snapshot));
     setText(statEls.alt, fmtAlt(snapshot.altitude));
     setText(statEls.spd, fmtSpeed(snapshot.speed));
     setText(statEls.mach, snapshot.mach.toFixed(2));
@@ -592,6 +619,11 @@ export function createMissionUI(container: HTMLElement, callbacks: MissionUiCall
     setText(statEls.down, snapshot.downrange !== undefined ? fmtAlt(snapshot.downrange) : '—');
     setText(statEls.apo, snapshot.apoapsis !== undefined ? fmtAlt(snapshot.apoapsis) : '—');
     setText(statEls.peri, snapshot.periapsis !== undefined ? fmtAlt(snapshot.periapsis) : '—');
+    // A time is shown only for a point the craft can reach: an apoapsis still above it, a periapsis above the ground.
+    const apoAhead = snapshot.apoapsis !== undefined && snapshot.apoapsis > Math.max(0, snapshot.altitude) + 100;
+    const periAbove = snapshot.periapsis !== undefined && snapshot.periapsis > 0;
+    setText(statEls.apoT, formatTimeTo(apoAhead ? snapshot.timeToApoapsisS : null));
+    setText(statEls.periT, formatTimeTo(periAbove ? snapshot.timeToPeriapsisS : null));
     setText(statEls.phase, snapshot.phase ? phaseLabel(snapshot.phase) : '—');
 
     // Propellant bars

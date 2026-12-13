@@ -5,8 +5,11 @@
 import * as THREE from 'three';
 import { G0, type Controls, type Sim, type Vec3 } from '../types';
 import { createFlightDeck, type DeckInput } from './flightDeck';
+import { maxSafeWarp, type WarpLimit } from './warpGuard';
 
 export const MANUAL_WARPS = [0.25, 0.5, 1, 2, 5];
+/** Real seconds a warp notice stays on the mode chip. */
+const NOTICE_SECONDS = 3;
 /** Model-rocket motors burn for a second or two, so hand flying starts at quarter speed. */
 const DEFAULT_WARP = 0.25;
 /** rad/s the nose turns while an arrow is held. */
@@ -84,8 +87,13 @@ export function createManualFlight(root: HTMLElement, host: ManualHost): ManualF
   let paused = false;
   let warp = DEFAULT_WARP;
   let input: DeckInput = { rotate: 0, tilt: 0, throttle: 0 };
+  /** A line that takes the mode chip's place for a few real seconds. */
+  let notice = '';
+  let noticeLeft = 0;
 
   function toPad(): void {
+    notice = '';
+    noticeLeft = 0;
     throttle = 1;
     engineOn = false;
     paused = false;
@@ -108,10 +116,45 @@ export function createManualFlight(root: HTMLElement, host: ManualHost): ManualF
     update();
   }
 
+  /** What the flight allows right now; nothing is limited on the pad or after the flight. */
+  function warpLimit(): WarpLimit {
+    const sim = host.sim();
+    if (!sim || sim.done || !host.launched()) return { max: Infinity, reason: null };
+    const s = sim.state;
+    const r = Math.hypot(s.pos[0], s.pos[1], s.pos[2]);
+    const climb = r > 0 ? (s.pos[0] * s.vel[0] + s.pos[1] * s.vel[1] + s.pos[2] * s.vel[2]) / r : s.vel[1];
+    const burning = engineOn && s.thrust > 0;
+    return maxSafeWarp({
+      altitude: s.altitude,
+      verticalSpeed: climb,
+      engineBurning: burning,
+      // The simulator does not predict burnout; the apogee is a drag-free estimate of a coast.
+      secondsToBurnout: null,
+      secondsToApogee: !burning && climb > 0 ? climb / G0 : null,
+      chuteToDeploy: !s.chuteDeployed,
+      steering: input.rotate !== 0 || input.tilt !== 0,
+    });
+  }
+
+  /** The highest entry of MANUAL_WARPS not above `max`. */
+  const allowedWarp = (max: number): number =>
+    [...MANUAL_WARPS].reverse().find((w) => w <= max) ?? MANUAL_WARPS[0];
+
+  function say(text: string): void {
+    notice = text;
+    noticeLeft = NOTICE_SECONDS;
+  }
+
   function warpBy(delta: 1 | -1): void {
     if (!active) return;
     const i = MANUAL_WARPS.indexOf(warp) + delta;
-    warp = MANUAL_WARPS[Math.min(MANUAL_WARPS.length - 1, Math.max(0, i))];
+    const next = MANUAL_WARPS[Math.min(MANUAL_WARPS.length - 1, Math.max(0, i))];
+    const limit = warpLimit();
+    if (delta > 0 && next > warp && next > limit.max) {
+      say(`Warp limited: ${limit.reason}`);
+    } else {
+      warp = next;
+    }
     update();
   }
 
@@ -171,6 +214,7 @@ export function createManualFlight(root: HTMLElement, host: ManualHost): ManualF
       activeToggles: hold ? ['sas'] : [],
       // Nothing opens the chute for a hand-flown rocket, so tell the pilot once it is falling with it still packed.
       modeText: sim.done ? (s.phase === 'crashed' ? 'Crashed' : 'Landed')
+        : noticeLeft > 0 ? notice
         : !launched ? 'Ready'
         : !s.chuteDeployed && stagesLeft() <= 0 && sim.events.some((e) => e.type === 'apogee') ? 'Falling · open the chute'
         : 'Manual',
@@ -213,6 +257,14 @@ export function createManualFlight(root: HTMLElement, host: ManualHost): ManualF
       const frame = Math.min(realDt, MAX_FRAME);
       // E and Q move the lever in real time, whatever the warp.
       throttle = Math.min(1, Math.max(0, throttle + input.throttle * THROTTLE_RATE * frame));
+      if (noticeLeft > 0) noticeLeft -= frame;
+      if (warp > 1) {
+        const limit = warpLimit();
+        if (warp > limit.max) {
+          warp = allowedWarp(limit.max);
+          say(`Warp slowed: ${limit.reason}`);
+        }
+      }
       return paused ? 0 : frame * warp;
     },
     controls(): Controls {

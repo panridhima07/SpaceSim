@@ -1,7 +1,9 @@
 // Interpolated flight state at any mission time t.
 
 import { quatNormalize } from '../physics/vec';
+import { MU_EARTH } from '../types';
 import type { Quat, Vec3 } from '../types';
+import { orbitTimes } from './orbitTimes';
 import type { FlightFault, FlightRecord, FlightSample } from './record';
 
 export interface FlightSnapshot extends FlightSample {
@@ -10,6 +12,9 @@ export interface FlightSnapshot extends FlightSample {
   activeFaults: FlightFault[];
   worstHealth: { key: string; value: number } | null;
   iip: { latDeg: number; lonDeg: number } | null;
+  /** Seconds to the next apoapsis / periapsis; null when the orbit has none (open, circular). */
+  timeToApoapsisS?: number | null;
+  timeToPeriapsisS?: number | null;
 }
 
 const OPTIONAL_NUMBER_KEYS = [
@@ -260,8 +265,12 @@ export function snapshotAt(record: FlightRecord, t: number): FlightSnapshot {
   }
 
   const { lastEvent, nextEvent } = findEvents(record, t);
+  // Sample pos/vel are ECI axes permuted into the app frame, so the orbit shape is unchanged.
+  const times = sample.apoapsis !== undefined ? orbitTimes(sample.pos, sample.vel, MU_EARTH) : null;
   return {
     ...sample,
+    timeToApoapsisS: times ? times.timeToApoapsisS : null,
+    timeToPeriapsisS: times ? times.timeToPeriapsisS : null,
     lastEvent,
     nextEvent,
     activeFaults: findActiveFaults(record, t),

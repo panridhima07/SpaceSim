@@ -1,0 +1,289 @@
+TASK FOR ANTIGRAVITY: 3D LAUNCHER MESH FOR MISSION MODE
+=======================================================
+
+Open this folder as the workspace:
+
+    C:\Users\medha\Desktop\Hackathons\Astra
+
+Then give the agent everything below this line.
+
+-----------------------------------------------------------------------
+
+You are working on Astra, a hackathon project. It is a TypeScript + Three.js
++ Vite web app (also packaged for Android with Capacitor) that flies rockets
+in 3D. Your task is to add one new module and its tests. Nothing else.
+
+
+1. IMPORTANT: ANOTHER AGENT IS WORKING IN THIS SAME FOLDER
+----------------------------------------------------------
+
+A second coding agent is working in this folder right now on other files.
+To avoid breaking its work, follow these rules exactly:
+
+- Stay on the git branch "app". Do not switch, create, merge or rebase
+  branches.
+- Create ONLY these two files:
+      src\render\launcherMesh.ts
+      src\render\launcherMesh.test.ts
+- Do not edit, move, rename, format or delete any other file. That includes
+  package.json, tsconfig.json, .gitignore, README.md, anything under
+  rocket-physics\, docs\, android\, and every existing file under src\.
+- Do not run "npm install", "npm update" or add any dependency. The
+  node_modules folder is already there. If it is missing, stop and tell me.
+- Do not run "git add", "git commit", "git stash", "git reset",
+  "git checkout", "git clean" or "git push". Leave your two files
+  uncommitted. I will commit them myself.
+- Do not run a formatter or linter over the whole project.
+- If the other agent's files appear or change while you work (for example a
+  new folder src\mission\), ignore them.
+- If typecheck or tests fail in a file you did not write, do not fix it.
+  Report it and carry on with your own two files.
+
+The shell is PowerShell on Windows. Node is v26.
+
+
+2. READ THESE FIRST (read only)
+-------------------------------
+
+- docs\SYSTEM_DESIGN.md
+      The overall design. Your module is "src/render/launcherMesh.ts" under
+      "Mission mode, concretely".
+- src\render\rocketMesh.ts and src\render\rocketMesh.test.ts
+      The existing mesh module for small model rockets. Match its code
+      style, its way of importing three.js, how it names things, how it
+      disposes geometry, and how its tests are written. Do not import from
+      it and do not change it.
+- rocket-physics\src\vehicle\types.ts
+      The VehicleSpec type that describes a launch vehicle. Your input type
+      is a subset of it (see section 4).
+- rocket-physics\src\vehicle\presets.ts
+      The lvm3() preset. Your test fixture uses its dimensions.
+
+
+3. WHAT THE MODULE IS FOR
+-------------------------
+
+The app will get a "mission mode" that flies an orbital launch vehicle
+(first ISRO's LVM3 carrying Chandrayaan-3) from Sriharikota to orbit. A
+physics library already simulates the flight. Your module draws the
+vehicle: core stages, strap-on boosters, upper stage, payload and a
+two-piece fairing. As the flight goes on, other code will tell your module
+which parts have separated, and those parts are hidden.
+
+Visual style: flat and minimal. Solid colours, simple shapes. No textures,
+no images, no loaders, no canvas, no shaders. Use only core three.js
+geometry (CylinderGeometry, ConeGeometry, LatheGeometry) and
+MeshStandardMaterial with flatShading: true (or whatever material
+rocketMesh.ts uses, if it differs; say which you chose).
+
+The tests run in Vitest under Node with no GPU and no DOM, so the module
+must not create a renderer, touch "document" or "window", or load anything.
+
+
+4. FILE 1: src\render\launcherMesh.ts
+-------------------------------------
+
+Import three.js the same way rocketMesh.ts does. Import nothing else. In
+particular, do NOT import from rocket-physics\; define the input types
+locally so this file compiles on its own. Keep the field names exactly as
+below so that a real VehicleSpec can be passed in without conversion.
+
+    export interface LauncherStage {
+      name: string;
+      length: number;        // m
+      radius: number;        // m
+      engineCount: number;
+      /** Present on strap-on boosters: `count` copies around the first core stage. */
+      parallel?: { count: number; radialOffset: number; attachStation: number };
+    }
+
+    export interface LauncherSpec {
+      name: string;
+      /** Core stages from the bottom up, plus strap-on boosters (those with `parallel`), in any order. */
+      stages: LauncherStage[];
+      payload: { length: number; radius?: number };
+      fairing?: { length: number; radius: number; noseLength?: number };
+    }
+
+Coordinate convention:
+
+- Units are metres. Y is up. The vehicle's long axis is the Y axis, with
+  the nose toward +Y.
+- The origin of the returned group is on the axis at the base of the first
+  core stage. Engine nozzles may hang below y = 0.
+- Remember that three.js centres a CylinderGeometry on its own origin. A
+  cylinder of height h whose base must be at y0 is positioned at y0 + h/2.
+
+Geometry rules:
+
+(a) Core stages are the stages WITHOUT "parallel". Stack them along +Y in
+    array order. The first starts at y = 0; each next one starts where the
+    previous one ends. Each is a cylinder of its length and radius.
+
+(b) A stage WITH "parallel" is a set of "count" identical boosters. Each
+    booster is a cylinder topped by a cone of height 2 * radius. The cone
+    is part of the stage length, so the cylinder is (length - 2 * radius)
+    tall and the whole booster is exactly "length" tall. Booster centres
+    sit at distance "radialOffset" from the Y axis, evenly spaced in angle,
+    the first one on the +X axis. Booster bases are at y = attachStation.
+
+(c) Every core stage and every booster gets "engineCount" nozzles at its
+    base. A nozzle is a small open cone, wider end down, height
+    0.6 * radius, hanging below the base. One nozzle is centred. More than
+    one are arranged in a ring of radius 0.5 * radius.
+
+(d) The payload is a cylinder of payload.length and radius
+    (payload.radius ?? 0.8 * radius of the last core stage), sitting on top
+    of the last core stage.
+
+(e) If "fairing" is present it encloses the payload. Its base is at the top
+    of the last core stage. It is a cylinder of radius fairing.radius and
+    height (length - noseLength), topped by a rounded, ogive-like nose of
+    height noseLength made with LatheGeometry. noseLength defaults to 40 %
+    of the fairing length. Build the fairing as TWO half-shells split along
+    a plane that contains the Y axis, so each half can be hidden or moved
+    separately. Use side: THREE.DoubleSide on the fairing material.
+
+(f) Colours, defined as constants at the top of the file: core stages
+    off-white, alternating slightly between stages so the joints are
+    visible; boosters light grey; nozzles dark grey; fairing white; payload
+    gold.
+
+Export exactly this API:
+
+    export interface LauncherMesh {
+      /** Everything. Add this to the scene. */
+      group: THREE.Group;
+      /** One group per entry of spec.stages, same index. A booster stage's
+          group has one direct child per booster. */
+      stageGroups: THREE.Group[];
+      /** [left half, right half], or null when the spec has no fairing. */
+      fairingHalves: [THREE.Group, THREE.Group] | null;
+      payload: THREE.Group;
+      /** Height from y = 0 to the tip of the nose, m. */
+      totalLength: number;
+    }
+
+    export interface LauncherState {
+      /** Same length and index as spec.stages. false = separated, hide it. */
+      stagesAttached: boolean[];
+      fairingAttached: boolean;
+    }
+
+    export function buildLauncherMesh(spec: LauncherSpec): LauncherMesh;
+
+    /** Shows or hides parts to match the flight state.
+        Missing array entries count as attached. */
+    export function setLauncherState(mesh: LauncherMesh, state: LauncherState): void;
+
+    /** Disposes every geometry and material under the group.
+        Safe to call twice. */
+    export function disposeLauncher(mesh: LauncherMesh): void;
+
+"totalLength" is the top of the fairing if there is one, otherwise the top
+of the payload.
+
+Code requirements:
+
+- Strict TypeScript. No "any". No non-null "!" on values that can really be
+  null. No unused variables or imports.
+- Share one material per colour. Do not create a material per mesh.
+- Give every Group a readable name: the stage name for stage groups,
+  "fairing-left", "fairing-right", "payload".
+- For a booster stage, the stage group's DIRECT children are the boosters,
+  one Group each, and each booster Group's position is its centre line
+  (x and z at radialOffset from the axis). The tests rely on this.
+- Short comments only where the reason is not obvious.
+
+
+5. FILE 2: src\render\launcherMesh.test.ts
+------------------------------------------
+
+Vitest tests in the same style as rocketMesh.test.ts, importing from
+'./launcherMesh'. Use this fixture (the LVM3, dimensions taken from
+rocket-physics\src\vehicle\presets.ts):
+
+    const lvm3: LauncherSpec = {
+      name: 'LVM3',
+      stages: [
+        { name: 'L110 core', length: 21.4, radius: 2, engineCount: 2 },
+        { name: 'S200 boosters', length: 25, radius: 1.6, engineCount: 1,
+          parallel: { count: 2, radialOffset: 3.6, attachStation: 0 } },
+        { name: 'C25 cryogenic stage', length: 13.5, radius: 2, engineCount: 1 },
+      ],
+      payload: { length: 4, radius: 1.8 },
+      fairing: { length: 10.7, radius: 2.5 },
+    };
+
+Tests to write (at least these):
+
+ 1. stageGroups has 3 entries and their names match the spec.
+ 2. totalLength is 45.6 (21.4 + 13.5 + 10.7) to within 1e-6.
+ 3. The bounding box of group (new THREE.Box3().setFromObject(group)) has
+    max.y within 0.05 of 45.6, and min.y below 0 but above -3.
+ 4. The booster stage group has exactly 2 direct children. Each is 3.6 m
+    from the Y axis (use x and z of its position) and they are on opposite
+    sides.
+ 5. The top of a booster is at y = 25: the booster stage group's bounding
+    box has max.y within 0.05 of 25.
+ 6. The C25 stage sits on the L110: its group's bounding box has max.y
+    within 0.05 of 34.9.
+ 7. The payload's bounding box lies within the fairing radius (2.5) in x
+    and z, and its max.y is below totalLength.
+ 8. setLauncherState with the boosters and the fairing detached sets
+    visible === false on those groups and leaves the other stage groups and
+    the payload visible. Calling it again with everything attached restores
+    them.
+ 9. setLauncherState with an empty stagesAttached array leaves every stage
+    visible.
+10. A spec with no fairing gives fairingHalves === null and totalLength
+    equal to the core stack plus the payload length.
+11. A spec with one stage, no boosters and no fairing builds without
+    throwing.
+12. A booster stage with count 4 has 4 direct children, 90 degrees apart.
+13. Calling disposeLauncher twice does not throw.
+
+Call disposeLauncher at the end of tests that build a mesh, as
+rocketMesh.test.ts does with its own dispose function.
+
+
+6. HOW TO CHECK YOUR WORK
+-------------------------
+
+Run only these commands, from the workspace root:
+
+    npx tsc --noEmit
+    npx vitest run src/render/launcherMesh.test.ts
+
+Both must pass. Then run the whole suite once to confirm you broke
+nothing:
+
+    npx vitest run
+
+The existing suite had 211 passing tests before you started. The other
+agent may have added a few since; any failures in files you did not write
+are not yours to fix, just report them.
+
+Do not start the dev server. Do not run the Android build.
+
+If a test of yours fails, fix your code, not the expected numbers. The
+numbers in section 5 follow from the geometry rules in section 4. If you
+believe a rule and a test contradict each other, stop and tell me which
+ones, instead of changing either.
+
+
+7. WHEN YOU ARE DONE
+--------------------
+
+Reply with:
+
+- The two file paths you created, and confirmation that "git status" shows
+  no other file changed by you.
+- The last lines of output of the three commands in section 6.
+- Any assumption you made where this document was silent (for example the
+  exact nose curve of the fairing, or the material type).
+- Anything you noticed in rocketMesh.ts or VehicleSpec that would make this
+  module awkward to connect later.
+
+Then stop. Do not go on to wire the mesh into the app, add staging
+animation, flames, smoke, cameras or UI. Those are later tasks.

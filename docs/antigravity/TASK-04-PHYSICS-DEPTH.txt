@@ -1,0 +1,281 @@
+TASK-04 FOR ANTIGRAVITY: PHYSICS DEPTH, FROM TANK SLOSH TO ORBITAL THEOREMS
+==========================================================================
+
+If it stops, send:
+
+    Continue. Read docs\AG_PROGRESS.md in your worktree and carry on from the next unfinished item of TASK-04.
+
+--------------------------------------------------------------------------
+
+You work in your own worktree:
+
+    C:\Users\medha\Desktop\Hackathons\Astra\.claude\worktrees\ag     (branch ag-work, fast-forwarded to app today)
+
+Run every command there and edit only files there.
+
+GOAL
+The project has two physics engines. Make both account for every physical
+effect that matters when building and flying a rocket, including the small
+ones, and prove each one with a number.
+
+  rocket-physics\   orbital launchers (LVM3, Falcon 9, PSLV): 6-DOF ascent,
+                    guidance, orbits, faults. Own package.json and tests.
+  src\physics\      model and high-power rockets from the builder: 6-DOF
+                    flight, aero, wind, recovery, flaw report.
+
+RULES
+- You may edit only: rocket-physics\**, src\physics\**, docs\AG_PROGRESS.md,
+  docs\antigravity\PHYSICS-AUDIT.md. Nothing else. No UI, no rendering, no
+  package.json, no new npm dependencies, nothing under android\.
+- Commit locally on ag-work after each item. Never push, never open a pull
+  request, never touch the branches app or main. No mention of any AI tool
+  or agent and no Co-Authored-By line anywhere.
+- Before every commit, all green:
+    npx tsc --noEmit
+    npx tsc -p rocket-physics\tsconfig.json
+    npx vitest run
+    cd rocket-physics; npm test
+  Never delete, skip or loosen an existing test.
+- Existing results must not move by accident. The .ork validation flights in
+  src\physics and the bench fingerprints in rocket-physics are validated. A
+  new effect that changes them goes behind an option that is OFF by default,
+  with a test that shows the size of the change when ON. An effect that is a
+  plain bug fix may change them; say so in the log with before and after.
+- Never copy code from GPL projects (OpenRocket). Derive from the published
+  equations and cite the source (report number, book and equation) in a
+  comment above the function.
+- Do not read or print .env* files. Do not deploy. Do not ask questions:
+  decide, log the decision, keep going.
+- Log every item in docs\AG_PROGRESS.md under "# TASK-04": what was added,
+  the file, the check number and its reference value, the commit hash.
+
+STEP 0: AUDIT FIRST (one commit, no code changes)
+Write docs\antigravity\PHYSICS-AUDIT.md: one table row per effect in the
+checklist below, for each engine where it applies, with columns
+  effect | engine | state (full / partial / missing / not applicable) |
+  file and function | what is missing | size of the effect on a real flight.
+Read the code to fill it in; do not guess from file names. Much already
+exists (J2 gravity, WGS84, nozzle pressure thrust, fault monitors, thermal,
+Monte Carlo, Kepler, Lambert, manoeuvres, Barrowman aero, wind layers).
+Do not rebuild what is there. Then order the missing and partial rows by
+"size of the effect" and work down the list. A done item is one where a test
+compares the engine against an analytic result or a published figure.
+
+CHECKLIST
+
+A. Propellant and tanks (rocket-physics)
+ 1. Lateral slosh: equivalent pendulum or spring-mass per tank (Abramson,
+    NASA SP-106; Dodge, "The New Dynamic Behavior of Liquids in Moving
+    Containers"). First-mode frequency for an upright cylinder
+    w^2 = (a * 1.841 / R) * tanh(1.841 * h / R), with a the axial
+    acceleration, R the radius, h the fill height. Slosh mass and fixed mass
+    fractions and their attachment heights vary with fill level. Damping
+    from viscosity and from ring baffles (Miles). Couple the slosh force and
+    moment into the 6-DOF equations and expose the slosh state so the
+    autopilot can be tested for slosh-attitude coupling (stability margin
+    when the slosh frequency nears the control frequency).
+    Check: frequency against the formula at three fill levels; a step in
+    lateral acceleration rings at that frequency and decays at the set
+    damping ratio; total momentum is conserved with slosh on.
+ 2. Centre-of-mass and inertia from the actual liquid shape: level surface
+    normal to the acceleration vector, flat-bottom and domed tanks.
+ 3. Settling and ullage: in free fall the liquid is unsettled; an engine
+    start without ullage acceleration or a propellant management device
+    should register as a fault (gas ingestion). Bond number decides settled
+    vs capillary regime.
+ 4. Tank pressure: ullage gas blowdown or regulated pressurant, ideal gas
+    with temperature, collapse factor for cryogens; pump inlet pressure and
+    NPSH margin (cavitation fault); hydrostatic head under acceleration.
+ 5. Cryogenic boil-off during coast, venting impulse, propellant heating.
+ 6. Mixture-ratio drift, residuals and unusable propellant, outage (one tank
+    empties first); line and chill-down losses.
+ 7. Pogo: longitudinal coupling of structure, feed line and thrust as a
+    lumped model; a monitor that flags when the structural mode frequency
+    crosses the feed-line frequency as the tanks empty.
+
+B. Propulsion (both engines)
+ 8. Thrust vs ambient pressure, nozzle flow separation when overexpanded
+    (Summerfield criterion), side loads at start.
+ 9. Start and shutdown transients, tail-off impulse, throttle rate limits,
+    minimum throttle, engine-out and thrust asymmetry torque.
+10. Thrust misalignment and CG offset torque; gimbal actuator rate and angle
+    limits; "tail-wags-dog" inertia reaction of a gimballed engine.
+11. Jet damping (mass leaving the nozzle carries angular momentum).
+12. Solid motors: burn-rate dependence on grain temperature and pressure
+    (Saint-Robert), thrust scatter between a pair of strap-ons, erosive
+    spike; for model motors, curve scaling with temperature, delay-charge
+    scatter, ejection-charge impulse.
+13. Variable mass done correctly: momentum flux term, moving CG during the
+    burn, inertia tensor rate.
+
+C. Aerodynamics and atmosphere (both engines)
+14. Drag build-up by component and Mach: skin friction with Reynolds number
+    and roughness, laminar-turbulent transition, pressure drag, base drag
+    with the plume on and off, wave drag, interference, rail buttons and
+    launch lugs; compressibility corrections to the normal force.
+15. Angle-of-attack effects: body lift (Galejs), CP shift with alpha and
+    Mach, roll damping and roll from fin cant, pitch and yaw damping.
+16. Fin flutter and divergence speed (NACA TN 4197) as a flaw; aeroelastic
+    bending load from q*alpha on a launcher, and first bending mode
+    frequency against the control frequency.
+17. Atmosphere: temperature offset from ISA, humidity effect on density,
+    launch-site altitude, layers above 86 km, speed of sound from
+    temperature. Thermosphere density variation for drag in low orbit.
+18. Wind: boundary-layer profile near the ground, shear, seeded coloured
+    noise turbulence (Kasdin; Dryden or von Karman spectra) in place of the
+    fixed sin*sin gust in src\physics\wind.ts, discrete 1-cosine gust for
+    launcher loads, jet-stream layer.
+19. Aerodynamic heating: stagnation-point flux (Sutton-Graves), wall
+    temperature of nose and fins, fairing jettison criterion on free
+    molecular heating (1135 W/m^2).
+20. Launcher loads: max-q, q*alpha limit, axial and lateral g, base heating.
+
+D. Launch, staging, recovery
+21. Rail and launch lug: friction, rail-exit speed, tip-off rotation when
+    the forward button leaves the rail, rail whip; launcher hold-down
+    release and thrust build-up before release, pad clearance drift.
+22. Rotating Earth: Coriolis and centrifugal terms, eastward velocity bonus
+    by latitude, launch azimuth for a target inclination including the
+    rotation correction.
+23. Stage separation: spring or retro impulse, residual thrust recontact
+    check, fairing halves, interstage mass, hot-staging plume force.
+24. Recovery: parachute inflation time and opening-shock factor
+    (Knacke), shock-cord snatch load and stretch, canopy added mass,
+    reefing, descent under drogue then main, streamer drag, tumble
+    recovery, drift under layered wind, landing energy.
+25. Spin: roll stabilisation, roll-pitch coupling and resonance when the
+    roll rate crosses the pitch natural frequency, coning.
+
+E. Gravity and orbital mechanics (rocket-physics)
+26. Gravity field: J2 through J4, Sun and Moon third-body, solid check that
+    acceleration is the gradient of the potential.
+27. Perturbations: drag decay of a low orbit, solar radiation pressure with
+    a cylindrical Earth-shadow model, J2 nodal regression and apsidal
+    rotation rates against the closed forms.
+28. The theorems, each as a test that the simulator reproduces it:
+    Kepler's three laws; vis-viva; conservation of energy and angular
+    momentum in a two-body coast (drift per orbit stated); Tsiolkovsky
+    rocket equation in vacuum with no gravity; staged delta-v sum; gravity,
+    drag, steering and pressure losses adding up to the ideal minus the
+    achieved delta-v; Hohmann and bi-elliptic transfer costs and the 11.94
+    radius ratio where bi-elliptic wins; plane-change cost and combining it
+    at apoapsis; Oberth effect; Lambert's theorem; sphere of influence and
+    patched conics for the Moon; escape and hyperbolic excess speed;
+    Lagrange point positions; sun-synchronous inclination; geostationary
+    radius; orbital period from the semi-major axis only; the virial
+    relation for a circular orbit; Newton's shell theorem as the limit of
+    the oblate model with J2 = 0.
+29. Integrators: energy drift of RK4 vs a symplectic or adaptive
+    Dormand-Prince 5(4) step over a 10-day coast; event location by
+    root-finding for burnout, apogee, staging and deployment.
+30. Re-entry: ballistic coefficient, Allen-Eggers peak deceleration and its
+    altitude, peak heating, lifting entry corridor, skip-out.
+31. Attitude: gravity-gradient torque, reaction-control impulse bits and
+    propellant use, momentum conservation through staging, gyroscopic
+    coupling from spinning turbomachinery (small; state the size).
+
+F. Structures and environment, as flaw monitors
+32. Axial buckling of a pressurised tank wall, bending moment along the
+    stack from the lift distribution, pressure-stabilised tanks losing
+    pressure, thermal contraction of cryogenic tanks.
+33. Acoustic and vibration environment at liftoff and max-q (level only),
+    lightning and wind launch-commit limits.
+
+G. Phases of flight (both engines)
+34. Every flight is a sequence of named phases, each with its own governing
+    physics, step size and exit condition found by root-finding. Launcher:
+    hold-down, liftoff and tower clear, roll and pitch programme, gravity
+    turn, max-q, booster burnout and separation, core cut-off, staging,
+    fairing jettison, upper-stage burn, coast, restart, orbit insertion,
+    payload separation, phasing, transfer, rendezvous, proximity
+    operations, docking, undocking, deorbit burn, entry interface, peak
+    heating, peak g, parachute or powered descent, touchdown. Model rocket:
+    on the rail, rail exit, boost, coast, apogee, ejection, drogue, main,
+    landing. Report which phases exist as code today and which are implied;
+    add the missing ones as an explicit phase machine with an event log,
+    without changing validated results.
+
+H. Rendezvous, docking and undocking (rocket-physics, new folder
+   rocket-physics\src\docking\)
+35. Relative motion: Clohessy-Wiltshire (Hill) equations, checked against
+    the full two-body propagation for a 1 km offset over one orbit; V-bar
+    and R-bar approaches, the 2:1 drift ellipse, glide-slope and
+    multi-pulse approach, keep-out sphere and approach corridor.
+36. Docking mechanism types, each with its own capture envelope (closing
+    speed, lateral offset, angular misalignment, rates) taken from the
+    published interface documents: probe and drogue (Soyuz, Apollo),
+    androgynous peripheral (APAS-75, APAS-89/95), IDSS-compatible low-impact
+    systems (NASA Docking System, IDSS IDD values), and berthing to a
+    Common Berthing Mechanism by robotic arm (free-drift capture, then
+    latch). Soft capture, attenuation as a spring-damper, retraction, hard
+    capture; momentum and angular momentum of the joined stack conserved;
+    combined mass properties after docking.
+37. Failure outcomes: outside the envelope gives bounce-off, a missed
+    capture or a hard contact with its load.
+38. Undocking: hook release, spring push-off speed from the spring energy,
+    separation burn, relative drift afterwards from Clohessy-Wiltshire,
+    thruster plume impingement force on the other vehicle, recontact check.
+
+I. Satellites and rover parts (rocket-physics, new folders
+   rocket-physics\src\spacecraft\ and rocket-physics\src\rover\; do not edit
+   src\lunar\)
+39. Satellite parts as physics, not labels: solar array power with sun
+    angle, eclipse and degradation; battery state of charge through an
+    orbit; reaction wheels with momentum saturation and desaturation by
+    thrusters or magnetorquers; thruster minimum impulse bit; antenna link
+    budget (free-space loss, gain from dish size, data rate); thermal
+    balance hot and cold case; deployment of arrays and booms changing
+    inertia; separation spring tip-off rates; drag area and lifetime.
+40. Rover parts: wheel-soil contact by Bekker-Wong terramechanics
+    (sinkage, rolling resistance, drawbar pull, slip) for lunar and Mars
+    regolith; rocker-bogie static stability and obstacle height; motor
+    torque and power on a slope under local gravity; battery and solar
+    energy per sol or lunar day; thermal survival through lunar night;
+    ramp egress from the lander. Check: Pragyan and Sojourner-class numbers
+    land in the published ranges.
+
+J. Real engines and vehicles (new file rocket-physics\src\data\engines.ts,
+   and a model-motor check in src\physics)
+41. A table of real engines with sea-level and vacuum thrust, sea-level and
+    vacuum specific impulse, chamber pressure, mixture ratio, expansion
+    ratio, throttle range, dry mass, propellants, cycle, restart
+    capability and the vehicle that flew it. At least: Vikas, CE-20, CE-7.5,
+    S200, S139, PS3, PS4, Merlin 1D, Merlin Vacuum, Raptor 2, RS-25, RL10,
+    J-2, F-1, H-1, RD-107/108, RD-180, RD-191, RD-253/275, NK-33, Vulcain 2,
+    Vinci, HM7B, Viking, LE-7A, LE-5B, YF-100, YF-77, BE-3, BE-4, Rutherford,
+    AJ10, Space Shuttle SRB, Ariane 5 EAP, GEM-63, Castor 120, Draco,
+    SuperDraco, the Apollo LM descent and ascent engines, the Vikram
+    throttleable 800 N engines.
+    Every number carries its source in the same row (agency or maker
+    document, user guide, or press kit, with year). Use only figures you
+    can attribute. Where sources disagree keep both with their sources. A
+    number you cannot attribute is left out and listed as missing; never
+    fill a gap with an estimate that looks like data.
+42. The vehicle presets (LVM3, PSLV, Falcon 9) take their engines from that
+    table. If a preset number differs from the table, report old and new
+    and the change in payload to orbit; switch only behind an option until
+    reviewed. Add stage data the same way for Saturn V, Soyuz, Ariane 5,
+    GSLV Mk II and SLS as data only.
+43. Consistency tests on the table: thrust = mdot * Isp * g0 within 2%;
+    vacuum thrust minus sea-level thrust = exit area * 101325 Pa where the
+    exit area is published; Isp below the theoretical limit for the
+    propellant pair.
+
+K. Suggestions from four reviewers
+44. docs\antigravity\suggestions\ in your worktree holds up to four lists of
+    further mechanics (propulsion-structures, subsystems-environment,
+    aero-entry-landing, orbits-gnc), each written by a different model that
+    saw only this checklist, not the code. Read all of them during STEP 0.
+    For every suggestion add a row to the audit: already covered by an item
+    above (name it), already in the code, or new. Check the equation and the
+    reference value of each new one yourself before trusting it; the
+    reviewers were not able to verify anything. New rows join the same
+    priority order by size of effect. Crew life support, radiation dose,
+    debris impact and similar non-dynamics items become monitors and
+    readouts (a number and a limit), not changes to the equations of motion.
+
+HOW TO REPORT
+The last thing in docs\AG_PROGRESS.md for this task is a table: effect,
+engine, state before, state after, check, reference value, engine value,
+option name and default. Rows you could not finish stay in the table with
+the reason. Do not mark anything done without the two numbers side by side.

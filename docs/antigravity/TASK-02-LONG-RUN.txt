@@ -1,0 +1,358 @@
+LONG-RUNNING TASK FOR ANTIGRAVITY: WORK THROUGH THE BACKLOG WITHOUT STOPPING
+============================================================================
+
+Workspace to open:   C:\Users\medha\Desktop\Hackathons\Astra
+Give the agent everything below the line.
+
+If it ever stops (turn limit, error, quota reset), send it this one line:
+
+    Continue. Read docs\AG_PROGRESS.md in your worktree and carry on from the next unfinished item.
+
+-----------------------------------------------------------------------
+
+You are working on Astra, a hackathon project: a TypeScript + Three.js +
+Vite web app (also packaged for Android with Capacitor) that flies rockets
+in 3D. You already wrote src\render\launcherMesh.ts and its test here; both
+pass (13 tests) and typecheck is clean. Good work.
+
+This is a long session. Work through the backlog in section 4 from top to
+bottom and do not stop until you cannot run any more. Do not ask me
+questions and do not wait for approval: I am not at the keyboard. When
+something is unclear, choose the simplest reasonable option, write the
+choice in the progress log, and keep going. When an item is blocked, log
+why and move to the next item. When the backlog is finished, go to
+section 5, which never runs out.
+
+
+1. SET UP YOUR OWN WORKING COPY (do this once, first)
+-----------------------------------------------------
+
+Another agent is still working in C:\Users\medha\Desktop\Hackathons\Astra
+on the branch "app". You must not work in that folder any more. Make your
+own git worktree on your own branch. Run from the workspace root, in
+PowerShell:
+
+    git worktree add ".claude\worktrees\ag" -b ag-work app
+    Copy-Item src\render\launcherMesh.ts      ".claude\worktrees\ag\src\render\"
+    Copy-Item src\render\launcherMesh.test.ts ".claude\worktrees\ag\src\render\"
+    Remove-Item src\render\launcherMesh.ts, src\render\launcherMesh.test.ts
+    robocopy fixtures ".claude\worktrees\ag\fixtures" /E
+    cd ".claude\worktrees\ag"
+    npm install
+
+(robocopy exit codes 0 to 7 mean success.) If the worktree already exists
+because you are resuming, skip the commands above and just cd into it.
+
+From now on every command runs inside
+
+    C:\Users\medha\Desktop\Hackathons\Astra\.claude\worktrees\ag
+
+and every file you create or edit is inside that folder. Never edit
+anything in the main folder or in any other folder under
+.claude\worktrees\.
+
+Check, then make your first commit:
+
+    npx tsc --noEmit
+    npx vitest run
+    git add src/render/launcherMesh.ts src/render/launcherMesh.test.ts
+    git commit -m "Add launcher mesh"
+
+Create docs\AG_PROGRESS.md with the heading "# Antigravity progress" and
+commit it. This file is your memory. See section 3.
+
+
+2. RULES FOR THE WHOLE SESSION
+------------------------------
+
+Git
+- Commit locally on "ag-work" after every finished item, with a plain
+  one-line message. Never push. Never open a pull request. Never touch the
+  branches "app" or "main". No mention of any AI tool, assistant or agent
+  in commit messages, code comments or docs, and no Co-Authored-By lines.
+- At the start of each backlog item, if your working tree is clean, run
+  "git merge app" to pick up the other agent's new commits. If the merge
+  conflicts, run "git merge --abort", log it, and carry on without it.
+
+Files you must not edit (the other agent owns them, and editing them will
+cause merge conflicts):
+- anything under src\mission\
+- src\app\main.ts, src\app\ui.ts, src\app\uiTypes.ts, src\app\style.css
+- index.html, package.json, package-lock.json, tsconfig.json,
+  vitest.config.ts, .gitignore, README.md
+- docs\SYSTEM_DESIGN.md, docs\PLAN.md, docs\PROGRESS.md, docs\opencode\
+- anything under android\
+Do not add npm dependencies. If you think one is truly needed, log it as a
+suggestion and solve the item without it.
+
+Inside rocket-physics\ (plain Node, no build step): only erasable
+TypeScript (no enum, no namespace, no constructor parameter properties),
+imports keep their ".ts" extension, type-only imports use "import type".
+Its tests run with "npm test" inside that folder (about 40 s).
+
+Quality gate before EVERY commit, no exceptions:
+
+    npx tsc --noEmit
+    npx vitest run
+
+Both must be fully green. If you changed rocket-physics\, also run its
+"npm test". If something is red:
+- Fix your code. Never delete, skip, loosen or rewrite an existing test to
+  get to green. Never change an expected number in a test unless the item
+  explicitly says the number was wrong and you can show why.
+- After three failed attempts on the same problem, throw the item's
+  changes away ("git restore ." and "git clean -fd src rocket-physics"
+  INSIDE YOUR WORKTREE ONLY), log what you tried and what the error was,
+  and move to the next item.
+
+Style
+- Read the neighbouring files first and match them. Strict TypeScript, no
+  "any", no unused code.
+- Every new module gets a test file next to it. Tests run in Node with no
+  GPU and no DOM: never create a WebGLRenderer or touch document/window in
+  code that tests import.
+- Physics changes need numbers. State the formula and its source in a
+  short comment, and test against a hand-calculated or published value.
+- Keep modules small and pure where possible: plain data in, plain data or
+  a THREE.Group out.
+- Do not start the dev server or the Android build. Do not open a browser.
+
+Honesty
+- Never write that something works unless the command that proves it ran
+  and passed in this session.
+- If a result is worse than before (for example a validation error grew),
+  say so in the log and revert.
+
+
+3. THE PROGRESS LOG (docs\AG_PROGRESS.md)
+-----------------------------------------
+
+After every item, append an entry and include the file in the commit:
+
+    ## <item id> <item title>
+    Status: done | partial | blocked | reverted
+    Commit: <short hash, or "none">
+    What changed: 1 to 4 lines
+    Checks: tsc ok/fail, vitest <passed>/<total>, other commands
+    Numbers: before -> after, for anything measured
+    Decisions: choices you made where the instructions were silent
+    Open issues: anything I should look at
+
+When you resume after a break, read this file first and continue with the
+first item that has no entry or is marked partial.
+
+
+4. THE BACKLOG (in order)
+-------------------------
+
+Read docs\SYSTEM_DESIGN.md and docs\PLAN.md before item A1. They describe
+the product: "design mode" (fly a model rocket from an OpenRocket .ork
+file and report its design flaws; this exists) and "mission mode" (fly
+ISRO's LVM3 to orbit; being built). The "Known gaps" list in PLAN.md is
+the source of several items below.
+
+--- Group A: drawing mission mode (new files under src\render\) ---
+
+A1. Separation motion.  File: src\render\launcherStaging.ts
+    Today separated parts just disappear. Add a pure function that, given
+    a LauncherMesh, the spec, and for each stage / the fairing the number
+    of seconds since it separated (or null if still attached), positions
+    the parts so they drift away believably: boosters move outward along
+    their own radial direction and fall back and tilt; a spent core stage
+    falls straight back; fairing halves swing apart sideways. Parts become
+    invisible after 8 s. With all-null input the mesh is exactly as built.
+    Do not change the exported API of launcherMesh.ts; add to it only if
+    you must, and keep its 13 tests passing.
+    Done when: tests cover t = null, 0, 1, 8+ for each part type, and
+    prove that attached parts never move.
+
+A2. Engine plumes.  File: src\render\launcherPlume.ts
+    Read src\render\effects.ts for the existing flame style (stylised
+    two-cone flame). Build plume meshes for a launcher: one per nozzle
+    position, as children that follow their stage. A function
+    updatePlumes(plumes, { throttle per stage 0..1, ambientPressure Pa })
+    scales them: length grows with throttle; width grows as ambient
+    pressure falls (narrow at sea level 101325 Pa, about 3x wider in
+    vacuum); throttle 0 hides the plume. Solid boosters get a brighter,
+    wider, slightly longer plume than liquid engines; take a flag for it.
+    Done when: tests check hidden at throttle 0, monotonic length with
+    throttle, monotonic width as pressure falls, and that plumes of a
+    hidden stage are hidden.
+
+A3. Orbit path geometry.  File: src\render\orbitLine.ts
+    Pure functions, no scene access:
+    - orbitPoints(elements, n): n points around a Kepler ellipse in the
+      app frame (Y-up, Earth-centred, metres) from semi-major axis,
+      eccentricity, inclination, RAAN, argument of periapsis.
+    - groundTrackPoints(samples): lat/lon list from positions and an Earth
+      rotation angle.
+    - buildOrbitLine(points): a THREE.Line (closed loop).
+    Read rocket-physics\src\orbit\kepler.ts for the element conventions,
+    and note the library is Z-up: convert a library vector (x, y, z) to
+    the app frame as (x, z, -y).
+    Done when: tests check a circular equatorial orbit has constant radius
+    and lies in the app's XZ plane; periapsis and apoapsis radii equal
+    a(1-e) and a(1+e); a 90 degree inclination orbit passes over the +Y
+    pole; the line is closed.
+
+A4. Launch pad for big rockets.  File: src\render\launchComplex.ts
+    A simple flat-shaded Sriharikota-style pad sized for a 45 m vehicle:
+    mobile launch pedestal, umbilical tower slightly taller than the
+    vehicle, two lightning towers, flame trench. Parameterised by vehicle
+    height and maximum radius including boosters, so nothing intersects
+    the vehicle. One function to build, one to dispose.
+    Done when: tests check the tower is taller than the vehicle, no pad
+    mesh bounding box overlaps the vehicle's bounding cylinder above the
+    pedestal top, and everything sits at or below y = 0 except towers.
+
+A5. Launcher from the real preset.  File: src\render\launcherMesh.test.ts
+    Add tests that pass the real presets from
+    rocket-physics\src\vehicle\presets.ts (lvm3() and twoStageKerolox())
+    straight into buildLauncherMesh, to prove a VehicleSpec is accepted
+    without conversion and builds a sane mesh (total length positive and
+    equal to core stack + fairing, right number of stage groups). The
+    import path from src\render\ is '../../rocket-physics/src/index.ts'.
+    If the types do not line up, fix launcherMesh.ts, not the library.
+
+--- Group B: model-rocket physics accuracy (src\physics\, src\validate\) ---
+
+Before touching anything in this group, run the validation test and copy
+its printed table into the log as the baseline:
+
+    npx vitest run src/validate
+
+B1. Find why fin lift is about 20 % low.
+    PLAN.md says our fin normal-force slope (CN-alpha) is about 20 % below
+    OpenRocket's and our stability margin reads 0.5 to 1 calibre too high.
+    Read src\physics\aero.ts against the Barrowman equations as used by
+    OpenRocket (its technical documentation by Sampo Niskanen is the
+    reference). Check, in this order: the fin-body interference factor
+    K = 1 + r / (s + r); the reference area (it must be the body's maximum
+    cross-section area, used consistently); the mid-chord sweep length in
+    the fin formula; the number-of-fins factor; the subsonic
+    compressibility correction; whether the fin span is measured from the
+    body surface. Write a test for each formula using a hand-worked
+    example before you change code.
+    Keep the fix only if apogee and max-speed errors in the validation
+    table do not get worse and the stability margin moves toward
+    OpenRocket's. Log before and after. If you cannot find a cause, log
+    the checks you made and what each showed, change nothing, and move on.
+
+B2. Dry mass is 3.4 % high on the reference design.
+    Compare src\physics\massprops.ts component by component against the
+    masses OpenRocket stores or implies for "A simple model rocket" in
+    fixtures\external\. Likely suspects: material densities read from the
+    file versus defaults, fin volume for the fin shape, tube wall volume,
+    whether mass overrides replace or add. Same keep-or-revert rule as B1.
+
+B3. Validate on two more designs.
+    src\validate\ compares against one OpenRocket example. Add the same
+    comparison for two more single-stage files in fixtures\external\
+    (skip multi-stage ones). Do not assert tight tolerances you cannot
+    meet: assert the current measured error plus a small margin, and
+    record the real numbers in the log so we know where we stand.
+
+B4. Transonic drag.
+    The drag model has no transonic or supersonic rise. Add a wave-drag
+    term between about Mach 0.8 and 1.2 and beyond, using a standard
+    engineering approximation (state which one and cite it in a comment).
+    It must be exactly zero below the drag-divergence Mach number so the
+    validated subsonic results do not change by a single digit: prove that
+    with a test, and confirm the validation table is unchanged.
+
+--- Group C: multi-stage model rockets (src\ork\, src\physics\) ---
+
+C1. Parse stages properly.
+    src\ork\parser.ts currently stacks all stages into one rocket and adds
+    a warning. Make the parser keep stage boundaries: which components and
+    which motor belong to which stage, in order from the top. Add optional
+    fields to the model in src\types.ts in a way that leaves every
+    existing single-stage test passing untouched. Test against the
+    two-stage and three-stage example files in fixtures\external\ (tests
+    must skip, not fail, when that folder is missing; copy how the
+    existing tests do it).
+
+C2. Fly stages.
+    Extend the model-rocket sim so that, when a lower stage's motor burns
+    out, that stage's components and motor case are dropped (mass, CG,
+    inertia, aerodynamics and length all recomputed from the remaining
+    components) and the next stage's motor ignites after its ignition
+    delay. Add "stage separation" and "stage ignition" events. Single
+    stage flights must produce bit-identical results to before: add a
+    regression test that proves it on the sample rocket. Then replace the
+    "staging is not simulated" warning with real behaviour.
+    This is the largest item. Commit in small steps. If it is not working
+    after a serious attempt, revert to the last green commit, log exactly
+    where it stands, and move on.
+
+--- Group D: ISRO content ---
+
+D1. RH-200 sounding rocket sample.
+    Add ISRO's RH-200 sounding rocket as a second built-in sample next to
+    src\ork\sample.ts, in the same format, exported under a separate name.
+    You may search the web for its published dimensions and performance
+    (length, diameter, lift-off mass, apogee about 70 km, two stages,
+    solid motors). Put the sources in a comment and mark every number you
+    had to estimate as estimated. If the motor model cannot represent its
+    motor from the existing motor table, add the thrust curve as data in
+    the same shape the motor table uses, marked approximate. Do not wire
+    it into the UI (that file is off limits); just export it and test that
+    it parses and flies without crashing.
+
+D2. Real-flight reference data.  File: src\data\lvm3Chandrayaan3.ts
+    A typed constant with the Chandrayaan-3 launch (LVM3-M4, 14 July 2023)
+    event timeline: event name, time after lift-off in seconds, and where
+    published the altitude and velocity. Take the values that already
+    exist in rocket-physics\ (search its README and examples for the
+    "actual flight" numbers) and use only those unless you can cite a
+    published ISRO source for more. Every entry carries a "source" string.
+    No invented numbers: leave a field undefined rather than guess.
+
+--- Group E: world ---
+
+E1. Planets in the right place in the sky.
+    PLAN.md: "The planets are not aligned to the real sky for the launch
+    site's latitude and time." Read src\world\ephemeris.ts,
+    solarSystem.ts and launchSite.ts. Work out what rotation is missing
+    (Earth's axial tilt, sidereal time at the site's longitude, the site's
+    latitude) and implement it as a pure, tested function in src\world\.
+    Test with a known fact, for example: the Sun's elevation at
+    Sriharikota (13.72 N, 80.23 E) at local solar noon on an equinox is
+    about 76.3 degrees, and the Sun is below the horizon at local
+    midnight. If wiring it into the scene would need an off-limits file,
+    stop at the tested function and log how to wire it.
+
+
+5. WHEN THE BACKLOG IS DONE: KEEP GOING
+---------------------------------------
+
+Repeat this loop until you can no longer run. Each pass is one small,
+committed improvement. Never idle and never declare the work finished.
+
+ 1. "git merge app" if clean (see rules).
+ 2. Pick the next module in this rotation, continuing from where the log
+    says you left off:
+        src\physics\*   src\ork\*   src\world\*   src\render\*
+        rocket-physics\src\*   (one file per pass)
+ 3. Read the file and its test fully. Look for, in this order:
+      a. a real bug (wrong formula, wrong sign, wrong unit, off-by-one,
+         unhandled NaN / zero / negative / empty input);
+      b. behaviour with no test;
+      c. a physical quantity never checked against a known value;
+      d. a parser path that silently drops data from a real .ork file in
+         fixtures\external\.
+ 4. Write a test that exposes it. If it is a bug, the test must fail
+    first; then fix the code. If you believe an existing test is itself
+    wrong, do not change it: log it under "Open issues" with your
+    reasoning.
+ 5. Quality gate, commit, log entry (item id "L<n>", counting up).
+ 6. Every tenth pass, run the full validation table
+    (npx vitest run src/validate) and rocket-physics "npm test", and log
+    the numbers so drift is visible.
+
+Things that are NOT acceptable ways to stay busy: reformatting, renaming,
+reordering imports, rewriting comments, adding tests that only restate the
+implementation, refactoring working code for taste, or touching the
+off-limits files. If a pass finds nothing real in a file, log "L<n>:
+<file> reviewed, nothing found" without a commit and move to the next
+file.

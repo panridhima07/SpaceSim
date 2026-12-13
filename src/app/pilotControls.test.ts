@@ -189,6 +189,34 @@ describe('mission flight deck', () => {
     expect(labelled('Airflow').getAttribute('aria-pressed')).toBe('false');
   });
 
+  it('H holds retrograde, and the two holds replace each other', () => {
+    key('keydown', 'h');
+    key('keyup', 'h');
+    expect(f.st.manual).toBe(true);
+    expect(f.st.hold).toBe('retrograde');
+    controls.update();
+    expect(labelled('Retrograde').getAttribute('aria-pressed')).toBe('true');
+    expect(labelled('Airflow').getAttribute('aria-pressed')).toBe('false');
+    expect(find('.fdk-mode').textContent).toBe('Manual · retrograde');
+    key('keydown', 'g');
+    key('keyup', 'g');
+    expect(f.st.hold).toBe('prograde');
+    labelled('Retrograde').click();
+    expect(f.st.hold).toBe('retrograde');
+    labelled('Retrograde').click();
+    expect(f.st.hold).toBe('attitude');
+  });
+
+  it('shows the attitude ball only while a flight is flown, with a readout', () => {
+    const ball = find<HTMLElement>('.sfb-navball');
+    expect(ball.hidden).toBe(false);
+    f.st.nav = { nose: [0, 1, 0], rollUp: [0, 0, 1], up: [0, 0, 1], north: [0, 1, 0], velocity: [100, 0, 0] };
+    controls.update();
+    expect(find('.sfb-navball-readout').textContent).toBe('Pitch 0°  Hdg 000°');
+    controls.setFlight(null);
+    expect(ball.hidden).toBe(true);
+  });
+
   it('sets the throttle outright with Z, X, the lever and its end buttons', () => {
     key('keydown', 'x');
     expect(f.spies.setThrottle).toHaveBeenLastCalledWith(0);

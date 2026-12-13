@@ -1,0 +1,409 @@
+FRONT-END UPGRADE TASK FOR GEMINI (Antigravity or Gemini CLI, with repo access)
+===============================================================================
+
+Workspace to open:   C:\Users\medha\Desktop\Hackathons\Astra
+Give the agent everything below the line.
+
+If it stops, send:
+
+    Continue. Read docs\FE_PROGRESS.md in your worktree and carry on from the next unfinished phase.
+
+-----------------------------------------------------------------------
+
+You are redesigning the front end of Astra, a hackathon project (ASTRA
+2026, ISRO-themed). It is a TypeScript + Three.js + Vite web app, also
+shipped as an Android app through Capacitor. A student drops in an
+OpenRocket (.ork) design, sees it in 3D on a launch pad at Sriharikota,
+flies it with a physics simulation, and gets a report of where the design
+fails. There are also two side pages being built by other people: an LVM3
+/ Chandrayaan-3 mission replay (mission.html) and a Moon landing
+(landing.html).
+
+The app works and is well tested. It does not yet look or feel like
+something a judge remembers. Your job is to make the interface excellent:
+a clear identity, a layout that gives the 3D view room, a launch that
+feels like a launch, and a flaw report people can read at a glance. You
+are changing how it looks and how it is used, not what it computes.
+
+This is a long task. Do not ask me questions; I am not at the keyboard.
+Decide, write the decision in the log, keep going.
+
+
+1. YOUR OWN WORKING COPY (do this first)
+----------------------------------------
+
+Several other agents are working in this repository. You get your own
+worktree and branch. From the workspace root, in PowerShell:
+
+    git worktree add ".claude\worktrees\fe" -b fe-work app
+    cd ".claude\worktrees\fe"
+    npm install
+    npx tsc --noEmit
+    npx vitest run
+
+(If the worktree already exists because you are resuming, just cd into
+it.) Expected: no type errors, about 250 tests pass.
+
+From now on every command runs inside
+
+    C:\Users\medha\Desktop\Hackathons\Astra\.claude\worktrees\fe
+
+and every file you touch is inside that folder. Never edit anything in
+the main folder or in another worktree.
+
+Create docs\FE_PROGRESS.md with the heading "# Front-end progress" and
+commit it.
+
+
+2. RULES
+--------
+
+Git
+- Commit locally on "fe-work" after each phase, plain one-line message.
+  Never push, never open a pull request, never touch the branches "app",
+  "main" or "ag-work". No mention of any AI tool, model or agent in
+  commits, code or docs. No Co-Authored-By lines.
+- Stage files by name. Never "git add -A" outside your own worktree.
+
+What you own (edit freely)
+- src\app\ui.ts, src\app\style.css, src\app\uiTypes.ts, src\app\ui.test.ts
+- index.html
+- new files under src\ui\  (create this folder for anything new)
+- public\manifest.webmanifest (theme colours only)
+
+What you may change a little
+- src\app\main.ts: only to call new UI functions you add (for example to
+  pass the finished flight to a summary card). Do not restructure it, do
+  not touch the simulation loop, the scene setup or the lines at the very
+  end of the file (a debug hook added by someone else).
+- src\app\cameras.ts: only if a camera needs a new framing for the new
+  layout.
+
+Off limits
+- src\physics\, src\ork\, src\world\, src\render\, src\mission\,
+  src\validate\, rocket-physics\, android\, scripts\, docs\ (except your
+  own FE_PROGRESS.md), package.json, package-lock.json, tsconfig.json,
+  vitest.config.ts, .gitignore, README.md.
+- No new npm dependencies. No CSS framework, no UI library, no icon
+  package, no chart library. Plain TypeScript building DOM, plain CSS,
+  inline SVG for icons, <canvas> for charts.
+- No network requests at runtime: the app is installed and used offline.
+  No web fonts from a CDN, no remote images.
+
+The contract with the rest of the app
+- src\app\uiTypes.ts defines UICallbacks and the UI interface that
+  main.ts calls. Every existing member keeps working with the same
+  meaning. You may ADD optional members.
+- src\app\ui.test.ts has about 22 tests of the current UI. They encode
+  behaviour that must survive: Space launches except inside a form field,
+  keys 1-4 switch camera, comma and period change time warp, the phone
+  layout moves panels into a slide-up sheet, flaws with a time get a jump
+  link, the toast disappears after 3 s, getConfig converts degrees and
+  percent. If your redesign changes the DOM structure a test looks at,
+  you may update the SELECTOR in that test, but the behaviour it asserts
+  must still be asserted. Never delete a test. Add tests for everything
+  new that has logic.
+
+Quality gate before every commit
+    npx tsc --noEmit
+    npx vitest run
+    npm run build
+All three green. After three failed attempts at the same problem, undo
+that change inside your worktree, log it, and move on.
+
+Looking at your work
+- You must look at what you build. Start the dev server
+  ("npm run dev", it prints the URL) and use your browser tool to open
+  it and take screenshots at these four sizes after every phase:
+      1440 x 900   desktop
+      1024 x 768   small laptop
+       800 x 600   cramped window
+       390 x 844   phone, portrait
+  Also once at 844 x 390 (phone, landscape).
+  Click "Load sample", then "Launch", and look at the flight, the landing
+  and the flaw report, not just the idle screen.
+- Save the screenshots under docs\fe-shots\<phase>\ and commit them, so
+  the result can be reviewed.
+- If you have no browser tool, say so at the top of FE_PROGRESS.md, keep
+  going, and never write that something "looks good". Write only what
+  you verified.
+- Stop the dev server when you finish.
+
+Honesty
+- Never claim a visual result you did not see in a screenshot.
+- If a phase is only partly done, say which parts.
+
+
+3. WHAT THE UI IS LIKE NOW (I looked at it)
+-------------------------------------------
+
+Read src\app\ui.ts, src\app\style.css, index.html and docs\PLAN.md
+(section "Visual style") before you start. What I saw on screen:
+
+Desktop
+- Four dark translucent panels float over the 3D view: top-left (brand,
+  "Open .ork", "Load sample", rocket facts, motor picker), left (launch
+  settings: seven number inputs), top-right (telemetry list), right
+  (flight log, design flaws), plus a bottom dock with LAUNCH, Reset,
+  Pause, warp, four camera buttons and five toggles.
+- At 800 x 600 the panels cover most of the scene. The rocket is a thin
+  sliver between them and the dock wraps onto three rows.
+- Everything has the same visual weight: 13 px light text, same panel,
+  same button. The eye has nowhere to land. LAUNCH is the only thing that
+  stands out.
+- Telemetry is a plain two-column list. Nothing shows change over time.
+- The flaw report, which is the point of the product, is a small card in
+  the corner below an empty "Flight log".
+- Nothing happens at launch except numbers changing. No countdown, no
+  sense of an event, no summary at the end.
+- No start screen. A first-time user sees a rocket and a wall of inputs.
+- The three pages (builder, mission, Moon landing) do not look like one
+  product and are joined only by a text button.
+
+Phone
+- Better: a top telemetry strip, a round LAUNCH button, two round buttons
+  ("P" for camera, a menu icon with a badge) and a slide-up sheet. But the
+  round buttons are unlabeled letters, and the ground plane and pad look
+  flat and empty.
+
+Existing design tokens (in .sfb-root): panel rgba(10,14,22,0.72), text
+#e8eef7, accent #4da3ff, critical #ff5a4d, warning #ffb23e, good #5fd38a,
+system font at weight 300, 13 px.
+
+
+4. THE DESIGN DIRECTION
+-----------------------
+
+Mission control, not dashboard. Calm, dark, precise, with one warm colour
+that means "action". Think of a flight director's console: big readouts
+you can read from across a room, quiet chrome, and colour used only when
+it carries meaning.
+
+Identity
+- Name on screen: "ASTRA" as a wordmark, with "Space Flight Builder" as
+  the descriptor. Draw a small inline-SVG mark (a simple rocket or
+  trajectory arc). No bitmap logos.
+- Colour:
+    background / panels   deep blue-black, layered (three surface levels)
+    text                  near-white, with two quieter levels
+    action                saffron-orange, used ONLY for the primary
+                          action (Launch) and the brand mark
+    data                  a cool cyan for live values, lines and charts
+    status                green good, amber warning, red critical; never
+                          used decoratively
+  Choose exact values yourself and check every text/background pair
+  reaches a contrast ratio of at least 4.5:1 (3:1 for large numerals).
+  Write the palette and the measured ratios in the log.
+- Type: system fonts only. A sans stack for labels (Segoe UI Variable,
+  system-ui, Roboto, ...) and a monospace stack for every number
+  (ui-monospace, Cascadia Mono, Consolas, Roboto Mono, ...), with tabular
+  figures. Raise the base weight from 300 to 400; thin light text on a
+  translucent panel over a bright sky is hard to read. Build a type scale
+  of at most six sizes and use only those.
+- Shape: one corner radius for panels, one for controls. One border
+  colour. One shadow. Blur behind panels, with a solid fallback.
+- Icons: inline SVG, 1.5 px stroke, one consistent set that you draw.
+  Every icon-only button has a text label for screen readers and a
+  tooltip. Replace the "P" letter button.
+- Motion: 150 to 250 ms, ease-out, for panels and state changes. Things
+  enter from where they belong (a sheet from the bottom, a toast from the
+  top). No bouncing, no looping decoration. Everything collapses to an
+  instant change under "prefers-reduced-motion: reduce".
+
+Put all tokens in ONE file, src\ui\tokens.css, as CSS custom properties
+on :root, imported by style.css. Later the mission and Moon pages will
+import the same file, so name the variables generically (--astra-...),
+and keep the old --sfb-... names as aliases so nothing breaks.
+
+
+5. PHASES
+---------
+
+Do them in order. Each phase ends with the quality gate, screenshots, a
+log entry and a commit. A phase is done when its "Done when" list is true
+in the screenshots, not when the code is written.
+
+PHASE 1. Foundation: tokens, type, controls
+  - src\ui\tokens.css as described. Restyle panels, buttons, inputs,
+    selects, pills and tables in style.css from the tokens. No layout
+    change yet.
+  - Three button levels: primary (Launch only), secondary, quiet. Visible
+    focus ring on every control. Minimum hit area 44 x 44 px on touch
+    layouts, 32 px on desktop.
+  - Number inputs: label left, value right-aligned in monospace, unit
+    shown inside the field, the browser's spinner arrows replaced by your
+    own small steppers or removed.
+  Done when: the idle screen at all sizes uses only the new tokens, text
+  is clearly readable over both sky and ground, and no element still has
+  the old blue accent as an action colour.
+
+PHASE 2. Layout: give the scene the room
+  - Desktop (wider than 760 px): a slim LEFT RAIL holding two tabs,
+    "Design" (file, rocket facts, motor, parser warnings) and "Launch
+    setup" (rail, wind, ejection). One tab open at a time; the rail
+    collapses to a strip of icons with a toggle, and remembers its state
+    (localStorage).
+  - RIGHT: a narrow telemetry column, collapsible the same way.
+  - BOTTOM: one dock, a single row. Launch in the centre and larger than
+    everything else. Camera choice becomes one segmented control. View
+    toggles (Cutaway, Forces, CG/CP, Trail) move into a "View" popover.
+    Stress test moves into the Design tab.
+  - TOP CENTRE: a compact mission bar: clock, flight phase chip, warp.
+  - The flaw report gets its own place (phase 4); remove it from the
+    corner.
+  - At 1024 x 768 with both side columns open, the middle 45 % of the
+    width must be clear of panels. At 800 x 600 the side columns start
+    collapsed and the dock stays on one row.
+  - Phone: keep the existing structure (top strip, round Launch, sheet),
+    restyled. Label the two round buttons with icons plus accessible
+    names. Respect safe-area insets on all four sides.
+  Done when: screenshots at 800 x 600 and 1024 x 768 show the whole
+  rocket and pad unobstructed, and the dock is one row at every desktop
+  size.
+
+PHASE 3. Launch as an event
+  - Pressing Launch starts a 3-second countdown shown large in the centre
+    ("3", "2", "1", "LIFTOFF"), then calls the existing onLaunch
+    callback. Space and the button both use it. Pressing again during
+    the countdown cancels it. Under reduced motion, or when a new
+    optional setting "skip countdown" is on, launch is immediate.
+    Careful: an existing test asserts that Space fires onLaunch. Keep it
+    true by making the countdown length injectable (0 in tests) and add
+    new tests for the countdown and for cancelling it. Use fake timers.
+  - The phase chip changes colour and label with each flight phase (pad,
+    rail, boost, coast, descent, landed, crashed) and animates briefly
+    when it changes.
+  - Flight events (rail exit, burnout, apogee, ejection, chute deploy,
+    landing) each raise a short banner near the top centre: icon, name,
+    the key number (for apogee: the altitude). One at a time, queued,
+    about 2 seconds each. This replaces "Flight log" as the way events
+    are noticed; the full log moves into the telemetry column as a
+    collapsed section.
+  - Telemetry column: the three numbers that matter (altitude, speed,
+    acceleration) are large, in monospace, each with its unit small
+    beside it and its maximum so far beneath it. The other values go in a
+    compact secondary grid.
+  - Two live sparkline charts, altitude over time and speed over time,
+    drawn on a <canvas> by a small module src\ui\sparkline.ts: pure
+    function to map samples to points (tested), thin cyan line, apogee
+    marked with a dot, crisp on high-density screens, redrawn at most
+    30 times a second, cleared on reset.
+  Done when: a recorded sequence of screenshots shows countdown, boost
+  with charts growing, an apogee banner, and descent.
+
+PHASE 4. The flaw report is the product
+  - When a flight ends (landed or crashed), slide up a FLIGHT REPORT
+    panel. Desktop: a wide card docked above the dock, about a third of
+    the screen height, with a handle to collapse it. Phone: the sheet
+    opens on a Report tab.
+  - Top row: a verdict in plain words, chosen by rule from the flaws:
+    "Ready to fly" (no warnings or criticals), "Flyable with risks" (only
+    warnings), "Do not fly" (any critical). With the matching status
+    colour and icon.
+  - Next: four stat tiles: apogee, max speed, max acceleration, flight
+    time. Add landing speed if the data is available in what the UI
+    already receives.
+  - Then the flaws as cards, critical first: severity icon, a short
+    title, the measured value against the limit shown as a small
+    horizontal bar with the limit marked on it, one sentence on why it
+    matters, the suggested fix, and a "Show me" button that calls the
+    existing onFlawClick (it jumps the replay to that moment).
+    Read the Flaw type in src\types.ts to see which fields exist; show
+    the bar only when both a value and a limit are present.
+  - The replay scrubber sits along the bottom edge of the report, with a
+    tick for every flaw that has a time and for apogee; hovering a tick
+    shows its name; clicking jumps there.
+  - Before any flight, the same panel shows the pre-flight check in a
+    compact form (the flaws that can be known on the pad), collapsed to
+    a single line by default: "Pre-flight: 1 warning".
+  - Stress-test results (already in the UI as a table) get the same
+    card treatment inside the Design tab: a one-line summary first, the
+    table behind a disclosure.
+  - Put the verdict rule and the value/limit bar maths in pure functions
+    in src\ui\report.ts with tests.
+  Done when: after flying the sample rocket a screenshot shows the
+  verdict, the tiles, at least one flaw card with a "Show me" button,
+  and the scrubber with ticks; and clicking "Show me" visibly moves the
+  replay.
+
+PHASE 5. First run and navigation
+  - Start screen: on first load (and whenever no rocket is loaded), a
+    centred panel over the dimmed scene with the ASTRA wordmark, one
+    sentence saying what the app does, and three large choices:
+        Test a design      "Drop an OpenRocket .ork file or try the sample"
+        Fly LVM3           "Replay Chandrayaan-3's launch from Sriharikota"
+        Land on the Moon   "Guide a lander to the lunar south pole"
+    The first has two buttons (Open file, Load sample). The other two are
+    links to ./mission.html and ./landing.html. Those pages are being
+    built on other branches and may not exist in your worktree; link to
+    them anyway and do not create them.
+    Note: the app currently loads the sample rocket automatically at
+    startup (loadSample() near the end of main.ts). Keep the rocket
+    loaded behind the start screen so the scene is not empty; the start
+    screen simply closes when the user picks "Test a design". Remember
+    in localStorage that the user has been here and do not show it
+    again; add a way to reopen it from the brand mark.
+  - A persistent three-item product switcher in the left rail header
+    (Builder, Mission, Moon), with the current one marked.
+  - Drag and drop: while a file is dragged over the window, show a
+    full-window drop target with a clear label; reject other file types
+    with a toast that names the accepted types (.ork, .eng).
+  - A keyboard shortcut sheet opened with "?" listing every shortcut the
+    app has (read them from the key handlers in ui.ts and main.ts; do
+    not invent ones that do not exist, but you may add R for reset and
+    V for the view popover if they are free).
+  - Toasts: restyle, stack up to three, each with a status icon.
+  Done when: a fresh browser profile (or cleared localStorage) shows the
+  start screen, each choice works, and "?" opens the shortcut sheet.
+
+PHASE 6. Accessibility and resilience pass
+  - Every interactive element reachable and operable by keyboard, in a
+    sensible order. Popovers and the start screen trap focus while open
+    and return it on close. Escape closes the topmost overlay.
+  - Roles and names: tabs are real tabs (role="tablist" and arrow keys),
+    the report verdict is announced (aria-live="polite"), icon buttons
+    have aria-label, status is never conveyed by colour alone (icon or
+    text as well).
+  - Text can be zoomed to 200 % without losing controls at 1440 x 900.
+  - Nothing overflows or overlaps at any of the five sizes, with the
+    longest realistic content: a rocket name of 40 characters, 8 parser
+    warnings, 9 flaws, altitude of 6 digits.
+  - prefers-reduced-motion verified. prefers-contrast: more gives solid
+    panels and stronger borders.
+  - The Android app is the same build in a WebView: no hover-only
+    affordances, no reliance on right-click or keyboard.
+  Done when: you have gone through this list item by item and recorded
+  the result of each in the log.
+
+PHASE 7. Polish, then keep improving
+  - Review your own screenshots from every phase side by side and fix
+    what is inconsistent: spacing that is not on the scale, a stray
+    colour, misaligned baselines, a panel that jumps when content
+    changes.
+  - Then repeat until you can no longer run: open the app at one size,
+    use it as a first-time student would (load, launch, read the report,
+    change the wind, launch again, open the stress test), write down the
+    three things that most hurt the experience, fix the worst one, gate,
+    screenshot, commit, log. Next pass, a different size.
+  - Not acceptable ways to stay busy: renaming, reformatting, rewriting
+    comments, or adding decoration that carries no information.
+
+
+6. THE LOG (docs\FE_PROGRESS.md)
+--------------------------------
+
+After every phase append:
+
+    ## Phase N: <name>
+    Status: done | partial | blocked
+    Commit: <short hash>
+    What changed: 2 to 6 lines
+    Decisions: choices you made where this document was silent
+    Checks: tsc, vitest <passed>/<total>, build
+    Seen in browser: which sizes and which states you actually looked at
+    Screenshots: the folder
+    Not done: anything from the phase's list that is missing, and why
+    Open issues: anything a reviewer should look at
+
+At the top of the file keep a short "How to see it" section: the command
+to run and the three things worth trying first.

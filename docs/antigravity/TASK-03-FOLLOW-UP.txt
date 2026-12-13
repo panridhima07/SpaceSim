@@ -1,0 +1,309 @@
+FOLLOW-UP TASK FOR ANTIGRAVITY: FINISH THE ITEMS THAT WERE LEFT SHALLOW
+=======================================================================
+
+Workspace to open:   C:\Users\medha\Desktop\Hackathons\Astra
+Give the agent everything below the line.
+
+If it stops, send:
+
+    Continue. Read docs\AG_PROGRESS.md in your worktree and carry on from the next unfinished item of TASK-03.
+
+-----------------------------------------------------------------------
+
+You are continuing in your own worktree:
+
+    C:\Users\medha\Desktop\Hackathons\Astra\.claude\worktrees\ag     (branch ag-work)
+
+Run every command there and edit only files there. All the rules from the
+previous task still apply. The short version:
+
+- Commit locally on ag-work after each item. Never push, never open a pull
+  request, never touch the branches app or main. No mention of any AI
+  tool or agent and no Co-Authored-By line anywhere.
+- At the start of each item, if the tree is clean, "git merge app". On
+  conflict: "git merge --abort", log it, carry on.
+- Off limits: src\mission\, src\app\main.ts, ui.ts, uiTypes.ts, style.css,
+  index.html, package.json, package-lock.json, tsconfig.json,
+  vitest.config.ts, .gitignore, README.md, docs\SYSTEM_DESIGN.md,
+  docs\PLAN.md, docs\PROGRESS.md, docs\opencode\, android\. Also new this
+  time: src\lunar\ and public\assets\ (someone else's work in progress).
+  No new npm dependencies.
+- Before every commit: "npx tsc --noEmit" and "npx vitest run", both fully
+  green. Never delete, skip or loosen an existing test.
+- Do not ask questions. Decide, log the decision, keep going.
+- Log every item in docs\AG_PROGRESS.md under a new heading
+  "# TASK-03". This time fill in the real commit hash: commit the code
+  first, then add the hash to the log and commit the log.
+
+I reviewed your last session. The rendering modules (launcher mesh,
+staging motion, plumes, orbit line, launch complex) are good and will be
+used as they are. Four physics items were closed too early. This task
+reopens them. The standard here is different from "tests pass": each item
+below is done only when the NUMBER it names has moved, or when you have
+written down evidence that explains exactly why it cannot.
+
+A general rule for this task: when you investigate, MEASURE. Do not
+conclude from reading code that a formula "matches". Print our value and
+the reference value side by side, term by term, and find the term that
+differs.
+
+To inspect an .ork file: it is a zip. Copy it somewhere outside src\,
+rename to .zip, extract, and read rocket.ork (XML). Do not commit the
+extracted files.
+
+
+ITEM 1 (do first, small): PUT THE STAGING WARNING BACK
+------------------------------------------------------
+
+In the last session the parser warning "Staging is not simulated; all
+stages are stacked into one rocket" was removed. But the app (src\app\,
+which you may not edit) does not pass stageMotors to the sim, so in the
+app a multi-stage file now flies as one stacked rocket and the user is
+told nothing. That is worse than before.
+
+Fix: restore a warning in src\ork\parser.ts for stageCount > 1, worded so
+it stays true whoever calls the sim, for example:
+"Rocket has N stages. Stages separate only when stage motors are supplied;
+otherwise all stages fly as one stacked rocket."
+Add a parser test that a multi-stage model carries this warning and a
+single-stage model does not.
+
+Done when: the test passes. Commit.
+
+
+ITEM 2: THE SECOND VALIDATION DESIGN IS FAR OFF. FIND THE MISSING MASS.
+-----------------------------------------------------------------------
+
+Your own table for "Dual parachute deployment" shows:
+
+    max speed        +11 % to +40 %
+    rail exit speed  +10 % to +18 %
+    apogee           -9.5 % to +55 %
+
+while "A simple model rocket" stays within about 4 %. Rail exit speed
+depends almost only on thrust and mass over the first metre or two, and
+drag is negligible there. All six flights exit the rail too fast. So the
+first suspect is that our lift-off mass is too LOW on this design, or our
+thrust is too high. Test that before anything else.
+
+Leads I found by reading the file (verify them, do not trust them):
+
+- Line 37 of rocket.ork has <overridemass>1.3607771088</overridemass>
+  together with <overridesubcomponentsmass>true</overridesubcomponentsmass>
+  very early in the file, which looks like it sits on the stage or on a
+  top-level component and replaces the mass of everything below it. Check
+  whether src\ork\parser.ts reads overrides at that level and whether
+  src\physics\massprops.ts honours "override subcomponents" (the override
+  replaces the summed mass of the component AND all its children, it does
+  not add to it).
+- There are two more overrides (about 75 g and 34 g) with
+  overridesubcomponentsmass false.
+- The design uses component types the small rocket does not: 3
+  tubecoupler, 3 centeringring, 2 bulkhead, 1 railbutton, 2 parachutes, 4
+  body tubes. Check each is parsed and has mass. Check the parser's
+  warnings list for this file: anything "ignored" is a candidate.
+- Each simulation in the file stores the motor it used, and OpenRocket's
+  flight data. src\validate\ already reads these for the first design;
+  src\validate\motorcheck.test.ts prints motor impulse, burn time and
+  initial mass. Run the same check for this design to rule the motor in
+  or out.
+
+Steps:
+
+ a. Write a temporary script or test that prints, for this design: our dry
+    mass, our lift-off mass per simulation, each component's mass grouped
+    by kind, and the parser warnings. Find what OpenRocket's mass is. The
+    file's stored simulation data may include a mass column in its
+    <databranch> (look at its "types" attribute for "Mass"); the first
+    data point is the lift-off mass. If it is not stored, compute what
+    lift-off mass would give OpenRocket's launchrodvelocity from the
+    motor's initial thrust and the rail length, and use that as an
+    estimate (say clearly in the log that it is an estimate).
+ b. Put our mass and OpenRocket's side by side in the log.
+ c. Find the cause and fix it in the parser or massprops, with a unit
+    test for the specific rule (for example: "an overridemass with
+    overridesubcomponentsmass true on a parent replaces the children's
+    mass").
+ d. Re-run "npx vitest run src/validate" and log the new table for BOTH
+    designs.
+
+Keep the fix only if the first design's errors do not get worse by more
+than 0.5 percentage points on any column, and the second design's rail
+exit speed error shrinks.
+
+If mass turns out to be right (within 3 %), the next suspects in order
+are: thrust curve interpolation and total impulse for these larger motors;
+the rail length and launch-rod settings read from each simulation's
+conditions; then drag (rail buttons, base drag, the larger body). Follow
+the same measure-and-compare method.
+
+Finally, in src\validate\openrocket.test.ts, replace the "finite and
+positive" assertion for this design with real bounds: for each column,
+assert the absolute error is below (the worst error you now measure,
+rounded up to the next whole percent, plus 2). That locks in the
+improvement and will catch regressions.
+
+Done when: rail exit speed error on the second design is under 5 % on all
+six simulations, OR the log contains the side-by-side numbers that show
+which quantity is responsible and why you could not fix it.
+
+
+ITEM 3: FIN LIFT IS STILL 20 % LOW. MEASURE IT TERM BY TERM.
+-------------------------------------------------------------
+
+Last time you compared the formulas by reading and found no difference,
+yet the numbers did not move: OpenRocket's CN-alpha is 15.607, ours is
+11.918 on "A simple model rocket". A 24 % gap is not rounding. Something
+differs, and it may not be in the fin formula at all.
+
+Do this:
+
+ a. Find out exactly what OpenRocket's 15.607 is. Where did that number
+    come from in our validation code? Is it the TOTAL CN-alpha of the
+    whole rocket (nose + body + fins), at what Mach number and what angle
+    of attack, and referenced to what area and diameter? Write the answer
+    in the log before going on. A mismatch in what is being compared is
+    the most likely explanation.
+ b. Print our CN-alpha split by component for that design at the same
+    Mach: nose, each body tube, each transition, fins. Print our CP
+    position for each, and the total CP. Also print the stability margin
+    in calibres and OpenRocket's.
+ c. Work the Barrowman fin term BY HAND for this fin set, with the actual
+    numbers from the file (root chord, tip chord, span, sweep, body
+    radius at the fins, number of fins), and write the arithmetic in the
+    log. Compare with what our function returns for the same inputs. If
+    they differ, the bug is in the function. If they agree, the difference
+    is elsewhere: go to (d).
+ d. Candidates outside the fin formula, in order:
+    - Body lift. OpenRocket adds a body normal-force term that grows with
+      angle of attack (K * planform area / reference area * sin^2). If
+      OpenRocket's figure was taken at a non-zero angle, it includes this
+      and a zero-angle figure does not.
+    - The Mach number. OpenRocket reports stability at a specific Mach
+      (often 0.3). The compressibility factor changes the fin term.
+    - The fin-body interference factor applied to the wrong radius (body
+      radius at the fin root, not the maximum radius).
+    - Fin dimensions read from the file: is "height" the span? Is the
+      sweep given as a length or an angle in this file, and do we convert
+      it? Are fins on this design three or four, and is fincount read?
+    - Fin cant, fin tabs, or a fin cross-section correction.
+    - The nose cone term (should be exactly 2 for any nose shape) and
+      whether a shoulder or transition contributes.
+ e. Fix what you find, with a unit test using the hand-worked number.
+
+Keep the fix only if apogee and max-speed errors on the first design do
+not get worse by more than 0.5 percentage points, and the stability
+margin moves toward OpenRocket's.
+
+Done when: our total CN-alpha is within 5 % of OpenRocket's for that
+design, OR the log contains the per-component table, the hand
+calculation, and a clear statement of which term carries the difference.
+"Formula matches, no change" is not an acceptable result this time.
+
+
+ITEM 4: MAKE MULTI-STAGE FLIGHT REAL
+------------------------------------
+
+What exists now emits the right events but is not yet a correct
+simulation. Specific problems:
+
+ 1. The only test uses a booster stage with componentCount 0, so nothing
+    is ever dropped and the test proves nothing about mass or length.
+ 2. While the booster burns, only the booster's motor is counted in the
+    mass. The upper stages' unburnt motors (case and propellant) are part
+    of the rocket and must be included in mass, CG and inertia until they
+    fire. Read src\physics\massprops.ts to see how a motor is placed and
+    counted, and extend it or wrap it; do not change results for a
+    single-stage rocket.
+ 3. After separation the dropped stage's parachutes must not be deployed
+    by, or add drag to, the remaining rocket. Check how the "chutes" list
+    in sim.ts is built.
+ 4. The regression test that single-stage flights are bit-identical to
+    before was not written.
+ 5. Check the stage order assumption: rocket.stages is top (sustainer)
+    first; stageMotors is firing order (booster first). Make sure the
+    index arithmetic is right for three stages, not only two.
+
+Do this:
+
+ a. First write the regression test: fly the built-in sample rocket
+    (src\ork\sample.ts) and assert apogee, max speed, burnout time and
+    landing time to at least 9 significant digits against values you
+    record from the current code BEFORE you change anything. This test
+    must stay green through the rest of this item.
+ b. Build a proper two-stage test model in the test file: a sustainer
+    (nose, tube, fins, mount, chute) and a booster (tube, fins, mount),
+    each with real mass, with a correct stages array. Assert:
+    - mass just before separation minus mass just after equals the
+      booster's dry mass plus its burnt-out motor case, within 1 gram;
+    - before booster ignition, total mass includes BOTH motors;
+    - rocket length and reference radius after separation equal the
+      sustainer's;
+    - the sustainer ignites after its ignition delay and the rocket
+      gains speed again;
+    - apogee is higher than the same sustainer flown alone from the
+      ground (sanity: the booster helped);
+    - events appear in order: ignition, liftoff, burnout or separation,
+      stage ignition, burnout, apogee;
+    - a three-stage model separates twice.
+ c. Fix sim.ts (and massprops if needed) until these pass.
+ d. Fly the two real example files in fixtures\external\ (two-stage high
+    power, three-stage low power) with the motors stored in their first
+    simulation, and compare apogee and max speed with OpenRocket's stored
+    result. Log the numbers. Tests for these must skip when the fixtures
+    folder is missing. Do not assert tight bounds; assert finite results
+    and log the errors.
+ e. Add a helper, in a new file src\ork\stageMotors.ts, that takes a
+    parsed RocketModel and the motors chosen for its mounts and returns
+    the stageMotors array in firing order, so the app can call it later
+    in one line. Test it on the two example files.
+
+Done when: (a) and (b) are green and (d)'s numbers are in the log.
+
+
+ITEM 5: TIDY UP
+---------------
+
+ a. Delete src\data\lvm3Chandrayaan3.ts and its test. The mission
+    definition on the app branch (src\mission\vehicles.ts) now holds the
+    full six-event reference timeline, so this three-event copy is a
+    duplicate that will drift.
+ b. Transonic drag. The 0.30 peak is a constant unrelated to the rocket's
+    shape, and the comment cites "Lock/Barrowman", which is not a specific
+    source. Either replace it with a documented method that depends on
+    nose fineness ratio (state the exact source: author, title, year, and
+    the equation), or keep the current curve and rewrite the comment to
+    say honestly that it is an uncalibrated placeholder with a typical
+    magnitude. In both cases add the model to the "low confidence above
+    Mach 0.8" behaviour if the codebase has a place that flags
+    low-confidence results (search for "low confidence" or "Mach 1.5").
+    Check how the supersonic simulation of the second design (the J570W
+    flight, about Mach 1.1) moved because of this term, and log it.
+ c. In docs\AG_PROGRESS.md, replace every "Commit: pending" from the
+    earlier session with the real hash (git log --oneline will tell you).
+
+
+WHEN ALL FIVE ITEMS ARE DONE
+----------------------------
+
+Write a section "## TASK-03 summary" at the end of docs\AG_PROGRESS.md
+with one table:
+
+    quantity                         before      after
+    design 1 apogee error range
+    design 1 max speed error range
+    design 1 CN-alpha (ours / OpenRocket)
+    design 1 stability margin (ours / OpenRocket)
+    design 1 dry mass error
+    design 2 rail exit speed error range
+    design 2 max speed error range
+    design 2 apogee error range
+    two-stage example apogee error
+    three-stage example apogee error
+    total tests passing
+
+and a list of anything you could not fix, each with the evidence.
+
+Then continue with the never-ending loop from section 5 of the previous
+task (one module per pass, real bugs and untested behaviour only), until
+you can no longer run.
